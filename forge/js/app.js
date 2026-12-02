@@ -6,7 +6,7 @@ import { generateProgram, weekInfo, applyBlock, dayForDate, dayMinutes, WEEKDAY_
 import { initOffline } from './offline.js';
 import { missedCard, onFeatureAction, setReviewOffset } from './features.js';
 import { PRICES } from './claude.js';
-import { chronoSheet, renderTrain, onTrainAction, onTrainChange, renderSession, onSessionAction, onSessionInput, allSessions, stopRest, adjustRest, prescription } from './train.js';
+import { saveActiveAsSession, chronoSheet, renderTrain, onTrainAction, onTrainChange, renderSession, onSessionAction, onSessionInput, allSessions, stopRest, adjustRest, prescription } from './train.js';
 import { renderProgress, onProgressAction, onProgressChange, setProgressTab } from './progress.js';
 import { renderNutrition, onNutritionAction } from './nutrition.js';
 import { renderCoach, onCoachAction, onCoachChange, onCoachSubmit } from './coach.js';
@@ -105,6 +105,7 @@ async function renderHome(view) {
   <section class="greet"><div class="eyebrow">${fmtDate(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
     <h1>${h < 12 ? 'Bonjour' : h < 18 ? 'Salut' : 'Bonsoir'} ${esc(p.name || '')} 👊</h1></section>
   ${S.active ? `<a class="card resume" href="#/seance"><b>▶ Reprendre la séance</b><span>${esc(S.active.name)}</span></a>` : ''}
+  ${safariWarning()}
   ${await backupCard()}
   ${await missedCard()}
   ${[0, 1].includes(new Date().getDay()) ? `<a class="card review-cta" href="#/progres" data-review="1"><b>📊 Ton bilan de la semaine est prêt</b><span>›</span></a>` : ''}
@@ -154,6 +155,12 @@ function welcome() {
 // ————— Profil & réglages —————
 async function renderProfile(view) {
   S.usage = (await kv.get('usage')) || {};
+  setTimeout(async () => {
+    const el = document.getElementById('datacount'); if (!el) return;
+    const [ss, ff, bb] = [await sessions.all(), await food.all(), await body.all()];
+    const last = await kv.get('lastBackup');
+    el.innerHTML = `Sur ${isStandalone() ? 'l’app (icône)' : 'Safari'} : <b>${ss.length} séance${ss.length > 1 ? 's' : ''}</b>, <b>${ff.length} aliment${ff.length > 1 ? 's' : ''}</b>, <b>${bb.length} mesure${bb.length > 1 ? 's' : ''}</b>. Dernière sauvegarde : ${last ? new Date(last).toLocaleDateString('fr-FR') : 'jamais'}.`;
+  }, 50);
   const p = S.profile || { sex: 'h', age: 30, height: 178, weight: 80, goal: 'recompo', level: 'inter', days: 4, equipment: 'salle', activity: 1.45 };
   const st = S.settings;
   const sel = (name, opts, val) => `<select name="${name}">${opts.map(([k, l]) => `<option value="${k}" ${String(k) === String(val) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -233,6 +240,7 @@ async function renderProfile(view) {
   </section>
 
   <section class="card"><h2>Mes données</h2>
+    <p class="small" id="datacount">…</p>
     <p class="small muted">Tout est stocké sur cet appareil. <b>Supprimer l’icône FORGE efface toutes les données</b> : sauvegarde chaque semaine et choisis « Enregistrer dans Fichiers » → iCloud Drive.</p>
     <div class="row gap wrap"><button class="btn ghost grow" data-act="export">⇩ Sauvegarder</button>
     <label class="btn ghost grow">⇧ Restaurer<input type="file" accept="application/json,.json" data-act="import" hidden></label></div>
@@ -348,8 +356,16 @@ async function backupCard() {
     <button class="btn block" data-act="export">💾 Sauvegarder maintenant</button></section>`;
 }
 
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function safariWarning() {
+  if (isStandalone() || !/iPhone|iPad/.test(navigator.userAgent)) return '';
+  return `<section class="card missed"><h3>⚠️ Tu es dans Safari, pas dans l’app</h3>
+    <p class="small">Sur iPhone, FORGE ouvert dans Safari et FORGE ouvert depuis l’icône de l’écran d’accueil ont <b>deux mémoires séparées</b>. Ce que tu enregistres ici n’apparaît pas dans l’app, et inversement.</p>
+    <p class="small"><b>Utilise toujours l’icône FORGE</b> de ton écran d’accueil. Si tes données sont ici, fais Profil → Sauvegarder, puis Restaurer dans l’app.</p></section>`;
+}
+
 // ————— Rechargement forcé (garde les données) —————
-const APP_VERSION = 'v14';
+const APP_VERSION = 'v15';
 export async function hardReload() {
   if (!navigator.onLine) return toast('Il faut du réseau pour télécharger la nouvelle version');
   toast('Mise à jour de FORGE…');
@@ -398,6 +414,9 @@ function healthSync() {
   t.addEventListener('pointerdown', () => { lp = setTimeout(async () => { if (await confirmBox('Recharger FORGE (dernière version) ? Tes données sont conservées.', 'Recharger')) hardReload(); }, 900); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => t.addEventListener(ev, () => clearTimeout(lp)));
   window.addEventListener('forge:refresh', () => { if (!document.querySelector('.sheet-wrap')) render(); });
+  if (S.active && Date.now() - Math.max(S.active.start, ...S.active.exercises.flatMap(x => (x.sets || []).map(s => s.at || 0))) > 5 * 3600000) {
+    if (await saveActiveAsSession('enregistrée automatiquement')) setTimeout(() => toast('Ta séance d’hier était restée ouverte : elle a été enregistrée ✓', 5000), 800);
+  }
   if (location.hash.startsWith('#/seance') && !S.active) location.hash = '#/';
   await render();
   $('#splash')?.remove();

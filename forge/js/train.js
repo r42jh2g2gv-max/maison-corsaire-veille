@@ -315,8 +315,24 @@ function buildEx(it, list) {
   return o;
 }
 
+// Enregistre la séance en cours (si au moins une série est validée) au lieu de la perdre
+export async function saveActiveAsSession(reason = '') {
+  const a = S.active; if (!a) return false;
+  const doneSets = a.exercises.reduce((n, x) => n + (x.sets || []).filter(s => s.done).length + (x.cardio?.done ? 1 : 0) + (x.hiit?.done ? 1 : 0), 0);
+  if (doneSets) {
+    let volume = 0;
+    for (const x of a.exercises) for (const s of x.sets || []) if (s.done && s.secs === undefined) volume += (+s.w || 0) * (+s.r || 0);
+    const lastAt = Math.max(a.start, ...a.exercises.flatMap(x => (x.sets || []).map(s => s.at || 0)));
+    const d = { id: a.id, date: new Date(a.start).toISOString(), name: a.name, dayId: a.dayId, dayIds: a.dayIds || [], week: a.week, minutes: Math.max(1, Math.round((lastAt - a.start) / 60000)), volume: Math.round(volume), exercises: a.exercises.map(({ last, sug, ...rest }) => rest), note: (a.note || '') + (reason ? ` (${reason})` : '') };
+    d.kcal = sessionKcal(d, S.profile?.weight);
+    await sessions.put(d); invalidateSessions();
+  }
+  S.active = null; await kv.del('active');
+  return doneSets > 0;
+}
+
 async function startSession(dayId) {
-  if (S.active && !(await confirmBox('Une séance est déjà en cours. La remplacer ?', 'Remplacer'))) { location.hash = '#/seance'; return; }
+  if (S.active) { if (!(await confirmBox('Une séance est en cours. L’enregistrer et en commencer une nouvelle ?', 'Oui'))) { location.hash = '#/seance'; return; } await saveActiveAsSession('terminée automatiquement'); }
   unlockAudio();
   const list = await allSessions();
   const info = weekInfo(S.program);
@@ -331,7 +347,7 @@ async function startSession(dayId) {
 
 // Séance construite à la volée (rattrapage, séance combinée)
 export async function startCustom(name, items, dayIds = []) {
-  if (S.active && !(await confirmBox('Une séance est déjà en cours. La remplacer ?', 'Remplacer'))) { location.hash = '#/seance'; return; }
+  if (S.active) { if (!(await confirmBox('Une séance est en cours. L’enregistrer et en commencer une nouvelle ?', 'Oui'))) { location.hash = '#/seance'; return; } await saveActiveAsSession('terminée automatiquement'); }
   unlockAudio();
   const list = await allSessions();
   const info = weekInfo(S.program);
@@ -514,18 +530,20 @@ async function finishSession() {
   const hrStats = hr.stats(a.start);
   const draft = { id: a.id, date: new Date(a.start).toISOString(), name: a.name, dayId: a.dayId, dayIds: a.dayIds || [], week: a.week, minutes, volume: Math.round(volume), exercises: a.exercises.map(({ last, sug, ...rest }) => rest), note: a.note, avgHr: hrStats?.avg, maxHr: hrStats?.max };
   draft.kcal = sessionKcal(draft, S.profile?.weight);
-  const w = sheet(`<h3>Bravo 🔥</h3>
+  // enregistrée tout de suite : fermer l'écran « Bravo » ne fait plus rien perdre
+  await sessions.put(draft); invalidateSessions();
+  S.active = null; await kv.del('active'); stopRest(); releaseWakeLock();
+  const w = sheet(`<h3>Bravo 🔥 Séance enregistrée</h3>
     <div class="stats3"><div><b>${fmtDur(minutes)}</b><small>Durée</small></div><div><b>${setsDone}</b><small>Séries</small></div><div><b>${num(volume / 1000, 2)} t</b><small>Volume</small></div></div>
     <div class="stats3"><div><b>~${draft.kcal}</b><small>kcal dépensées</small></div><div><b>${hrStats ? hrStats.avg : '—'}</b><small>FC moy.</small></div><div><b>${hrStats ? hrStats.max : '—'}</b><small>FC max</small></div></div>
     ${prs.length ? `<div class="prs"><b>🏆 Nouveaux records (1RM estimé)</b>${prs.map(p => `<div>${esc(p.name)} : ${num(p.val)} kg <small>(avant ${num(p.prev)})</small></div>`).join('')}</div>` : ''}
     <label class="field">Difficulté ressentie : <b id="rpev">7</b>/10<input type="range" min="1" max="10" value="7" id="rpe"></label>
-    <button class="btn block" id="savesess">Enregistrer</button>`);
+    <button class="btn block" id="savesess">Valider</button>`, { onClose: () => { if (location.hash !== '#/progres') location.hash = '#/progres'; } });
   $('#rpe', w).oninput = (e) => { $('#rpev', w).textContent = e.target.value; };
   $('#savesess', w).onclick = async () => {
     draft.rpe = +$('#rpe', w).value;
     await sessions.put(draft); invalidateSessions();
-    S.active = null; await kv.del('active'); stopRest(); releaseWakeLock();
-    w.close(); toast('Séance enregistrée ✓'); location.hash = '#/progres';
+    w.close(); toast('Séance enregistrée ✓');
   };
 }
 
