@@ -122,30 +122,88 @@ async function findOrCreateEx(name, role) {
   return ex;
 }
 
+// Accepte les variantes de format que Claude peut renvoyer (clés françaises, reps « 8-12 », repos « 1:30 »…)
+const pickKey = (o, keys) => { if (!o || typeof o !== 'object') return undefined; for (const k of keys) if (o[k] != null && o[k] !== '') return o[k]; const low = Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''), v])); for (const k of keys) { const v = low[k.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')]; if (v != null && v !== '') return v; } return undefined; };
+const toNum = (v) => { if (v == null) return undefined; if (typeof v === 'number') return v; const m = String(v).replace(',', '.').match(/\d+(\.\d+)?/); return m ? +m[0] : undefined; };
+const toSecs = (v) => {
+  if (v == null) return undefined; if (typeof v === 'number') return v;
+  const s = String(v).toLowerCase().replace(',', '.');
+  const mmss = s.match(/(\d+)\s*[:']\s*(\d{1,2})/); if (mmss) return +mmss[1] * 60 + +mmss[2];
+  const n = toNum(s); if (n == null) return undefined;
+  return /min/.test(s) && !/sec|\bs\b/.test(s) ? n * 60 : n;
+};
+const ROLES = { force: 'force', strength: 'force', hyper: 'hyper', hypertrophie: 'hyper', muscle: 'hyper', iso: 'iso', isolation: 'iso', core: 'core', gainage: 'core', abdos: 'core', cardio: 'cardio', endurance: 'cardio', hiit: 'hiit', fractionne: 'hiit', interval: 'hiit', intervalles: 'hiit' };
+function normalizeProgram(data) {
+  const root = Array.isArray(data) ? { days: data } : (pickKey(data, ['programme', 'program']) && typeof pickKey(data, ['programme', 'program']) === 'object' && !Array.isArray(pickKey(data, ['programme', 'program'])) ? { ...data, ...pickKey(data, ['programme', 'program']) } : data);
+  let days = pickKey(root, ['days', 'jours', 'seances', 'séances', 'sessions', 'workouts', 'programme', 'program', 'semaine', 'week']);
+  if (days && !Array.isArray(days) && typeof days === 'object') days = Object.entries(days).map(([k, v]) => (Array.isArray(v) ? { name: k, items: v } : { name: k, ...v }));
+  if (!Array.isArray(days)) return null;
+  const out = {
+    name: pickKey(root, ['name', 'nom', 'titre', 'title']) || 'Programme Claude',
+    explanation: pickKey(root, ['explanation', 'explication', 'description', 'resume', 'résumé', 'notes']) || '',
+    days: days.map((d, i) => {
+      let items = pickKey(d, ['items', 'exercises', 'exercices', 'exercice', 'exos', 'mouvements', 'blocks', 'blocs']);
+      if (!Array.isArray(items)) items = [];
+      const dn = pickKey(d, ['name', 'nom', 'titre', 'title', 'jour', 'day', 'seance', 'séance']);
+      return {
+        name: typeof dn === 'string' ? dn : `J${i + 1}${dn ? ' · ' + dn : ''}`,
+        focus: pickKey(d, ['focus', 'objectif', 'type', 'theme', 'thème']) || '',
+        items: items.map(it => {
+          if (typeof it === 'string') return { exercise: it, role: 'hyper', sets: 3, repMin: 8, repMax: 12, rest: 90 };
+          const name = pickKey(it, ['exercise', 'exercice', 'name', 'nom', 'mouvement', 'titre', 'title']);
+          const reps = pickKey(it, ['reps', 'repetitions', 'répétitions', 'rep', 'repetition']);
+          let repMin = toNum(pickKey(it, ['repMin', 'reps_min', 'repsMin', 'min_reps'])), repMax = toNum(pickKey(it, ['repMax', 'reps_max', 'repsMax', 'max_reps']));
+          if (reps != null && repMin == null) { const m = String(reps).match(/(\d+)\s*(?:-|–|à|a|to)\s*(\d+)/); if (m) { repMin = +m[1]; repMax = +m[2]; } else { repMin = repMax = toNum(reps); } }
+          const rawRole = String(pickKey(it, ['role', 'rôle', 'type', 'categorie', 'catégorie']) || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+          let role = ROLES[rawRole] || Object.entries(ROLES).find(([k]) => rawRole.includes(k))?.[1];
+          const minutes = toNum(pickKey(it, ['minutes', 'duree', 'durée', 'duration', 'temps']));
+          const rounds = toNum(pickKey(it, ['rounds', 'tours', 'series_hiit']));
+          const secs = toSecs(pickKey(it, ['secs', 'secondes', 'seconds', 'hold', 'tenue']));
+          if (!role) role = rounds ? 'hiit' : (minutes && !repMin) ? 'cardio' : secs && !repMin ? 'core' : (repMax && repMax <= 6 ? 'force' : repMin >= 12 ? 'iso' : 'hyper');
+          return {
+            exercise: typeof name === 'string' ? name : 'Exercice',
+            role,
+            sets: toNum(pickKey(it, ['sets', 'series', 'séries', 'serie', 'série'])),
+            repMin, repMax,
+            rest: toSecs(pickKey(it, ['rest', 'repos', 'recup', 'récup', 'recuperation', 'récupération', 'rest_seconds', 'restSec'])),
+            secs, minutes: minutes != null ? Math.round(minutes) : undefined, rounds,
+            work: toSecs(pickKey(it, ['work', 'effort', 'travail'])), restWork: toSecs(pickKey(it, ['restWork', 'recup_effort', 'repos_effort', 'off'])),
+          };
+        }),
+      };
+    }).filter(d => d.items.length),
+  };
+  return out.days.length ? out : null;
+}
+
 async function importProgram(data) {
   if (!data?.days?.length) throw new Error('Aucun jour dans le programme');
   const w = sheet(`<h3>${esc(data.name || 'Programme proposé')}</h3>${data.explanation ? `<p class="small">${esc(data.explanation)}</p>` : ''}
     ${data.days.map(d => `<div class="hist-ex"><b>${esc(d.name)}</b><span>${d.items.map(i => esc(i.exercise)).join(' · ')}</span></div>`).join('')}
     <div class="row gap"><button class="btn ghost grow" data-close>Annuler</button><button class="btn grow" id="apply">Appliquer ce programme</button></div>`);
   $('#apply', w).onclick = async () => {
+   try {
     const days = [];
     for (const [i, d] of data.days.entries()) {
       const items = [];
       for (const it of d.items || []) {
         const role = it.role || 'hyper';
-        const ex = await findOrCreateEx(it.exercise, role);
+        if (role === 'hiit' && !it.restWork && it.rest) it.restWork = it.rest;
+        const ex = await findOrCreateEx(String(it.exercise || 'Exercice'), role);
         const base = makeItem(ex, role);
         const keys = role === 'cardio' ? ['minutes'] : role === 'hiit' ? ['rounds', 'work', 'restWork'] : it.secs && role === 'core' ? ['sets', 'secs', 'rest'] : ['sets', 'repMin', 'repMax', 'rest'];
         if (role === 'core' && it.secs) { delete base.repMin; delete base.repMax; }
         for (const k of keys) if (it[k] != null && it[k] !== 0) base[k] = it[k];
         items.push(base);
       }
-      days.push({ id: uid('d' + i), name: d.name, focus: d.focus || '', items });
+      const wdm = String(d.name || '').toLowerCase().match(/lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche/);
+      days.push({ id: uid('d' + i), name: d.name, focus: d.focus || '', items, weekday: wdm ? ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'].indexOf(wdm[0]) : null });
     }
     const keepStart = S.program?.startDate;
     await archiveProgram();
     S.program = { id: uid('p'), name: data.name || 'Programme Claude', created: new Date().toISOString(), startDate: keepStart || new Date().toISOString().slice(0, 10), weeks: 12, days, source: 'claude' };
     await saveProgram(); w.close(); toast('Programme mis à jour ✓ (l’ancien est dans Mes programmes)'); location.hash = '#/entrainement';
+   } catch (e) { console.error(e); toast('Import impossible : ' + e.message + '. Renvoie-moi la réponse de Claude.', 6000); }
   };
 }
 
@@ -163,8 +221,9 @@ async function importFood(data) {
 }
 
 function importAny(data) {
-  if (data.days) return importProgram(data);
-  if (data.recipes) return importRecipes(data);
+  if (data.recipes || data.recettes) return importRecipes({ recipes: data.recipes || data.recettes });
+  const prog = normalizeProgram(data);
+  if (prog) return importProgram(prog);
   if (data.items) return importFood(data);
   throw new Error('Format non reconnu');
 }
