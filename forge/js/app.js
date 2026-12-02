@@ -1,7 +1,7 @@
 // FORGE — point d'entrée : navigation, accueil, profil & réglages.
 import { S, loadState, esc, $, $$, toast, sheet, confirmBox, targets, today, num, fmtDate, ACTIVITY, unlockAudio, exById, GOALS, WEEKDAYS, defaultTrainingDays } from './ui.js';
 import { healthCard, importFromClipboard, saveHealth, runShortcut, exportDayText, SHORTCUT_GUIDE_V2, SHORTCUT_TEMPLATE, SC_IN, SC_OUT } from './health.js';
-import { kv, body, food, exportAll, importAll, wipe } from './db.js';
+import { kv, body, food, sessions, exportAll, importAll, wipe } from './db.js';
 import { generateProgram, weekInfo, applyBlock, dayForDate, dayMinutes, WEEKDAY_LONG, fitProgramToTime } from './data.js';
 import { initOffline } from './offline.js';
 import { missedCard, onFeatureAction, setReviewOffset } from './features.js';
@@ -105,6 +105,7 @@ async function renderHome(view) {
   <section class="greet"><div class="eyebrow">${fmtDate(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
     <h1>${h < 12 ? 'Bonjour' : h < 18 ? 'Salut' : 'Bonsoir'} ${esc(p.name || '')} 👊</h1></section>
   ${S.active ? `<a class="card resume" href="#/seance"><b>▶ Reprendre la séance</b><span>${esc(S.active.name)}</span></a>` : ''}
+  ${await backupCard()}
   ${await missedCard()}
   ${[0, 1].includes(new Date().getDay()) ? `<a class="card review-cta" href="#/progres" data-review="1"><b>📊 Ton bilan de la semaine est prêt</b><span>›</span></a>` : ''}
   ${next ? `<section class="card next">
@@ -145,7 +146,8 @@ function welcome() {
     <h1>Forge ton corps sur mesure</h1>
     <p>Programme hybride <b>force · muscle · cardio · endurance</b>, suivi des séances avec temps de repos, graphiques de progression, photos, calories et coach Claude.</p>
     <a class="btn block" href="#/profil">Créer mon profil (1 min)</a>
-    <p class="muted small">Tes données restent sur ton téléphone.</p>
+    <label class="btn ghost block">♻️ J’ai une sauvegarde : la restaurer<input type="file" accept="application/json,.json" data-act="import" hidden></label>
+    <p class="muted small">Tes données restent sur ton téléphone. Pense à les sauvegarder chaque semaine (Profil → Sauvegarder).</p>
   </section>`;
 }
 
@@ -231,7 +233,7 @@ async function renderProfile(view) {
   </section>
 
   <section class="card"><h2>Mes données</h2>
-    <p class="small muted">Tout est stocké sur cet appareil. Fais une sauvegarde régulièrement (ex : dans iCloud Drive / Google Drive).</p>
+    <p class="small muted">Tout est stocké sur cet appareil. <b>Supprimer l’icône FORGE efface toutes les données</b> : sauvegarde chaque semaine et choisis « Enregistrer dans Fichiers » → iCloud Drive.</p>
     <div class="row gap wrap"><button class="btn ghost grow" data-act="export">⇩ Sauvegarder</button>
     <label class="btn ghost grow">⇧ Restaurer<input type="file" accept="application/json,.json" data-act="import" hidden></label></div>
     <button class="btn ghost danger block" data-act="wipe">Tout effacer</button>
@@ -295,14 +297,7 @@ async function onProfileAction(act, el) {
     if (hr.device) { hr.disconnect(); render(); return; }
     try { const n = await hr.connect(); toast('Connecté : ' + n); hr.listeners.add(() => { }); render(); } catch (e) { if (e.name !== 'NotFoundError') toast(e.message, 5000); }
   }
-  if (act === 'export') {
-    const data = await exportAll(true);
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-    const name = `forge-sauvegarde-${today()}.json`;
-    const file = new File([blob], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Sauvegarde FORGE' }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  }
+  if (act === 'export') return doExport();
   if (act === 'wipe') {
     if (!(await confirmBox('Effacer TOUTES tes données (séances, photos, repas, profil) ? Irréversible.', 'Tout effacer'))) return;
     await wipe(); await loadState(); toast('Données effacées'); location.hash = '#/';
@@ -329,8 +324,32 @@ async function onProfileChange(act, el) {
   if (act === 'import-activity') return onTrainChange(act, el, () => { location.hash = '#/entrainement'; });
 }
 
+// ————— Sauvegarde —————
+export async function doExport() {
+  const data = await exportAll(true);
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const name = `forge-sauvegarde-${today()}.json`;
+  const file = new File([blob], name, { type: 'application/json' });
+  const done = async () => { await kv.set('lastBackup', Date.now()); toast('Sauvegarde faite ✓ Garde-la dans Fichiers → iCloud Drive', 4000); render(); };
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Sauvegarde FORGE' }); return done(); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  return done();
+}
+async function backupCard() {
+  const last = await kv.get('lastBackup');
+  const age = last ? (Date.now() - last) / 86400000 : null;
+  if (age != null && age < 6) return '';
+  const has = (await sessions.all()).length + (await food.all()).length + (await body.all()).length;
+  if (has < 3) return '';
+  return `<section class="card backup"><b>💾 ${last ? `Dernière sauvegarde il y a ${Math.floor(age)} jours` : 'Aucune sauvegarde de tes données'}</b>
+    <p class="small muted">Tes données sont uniquement sur ce téléphone. Si l’icône est supprimée ou l’iPhone changé, elles sont perdues. Enregistre une copie dans <b>Fichiers → iCloud Drive</b> (10 secondes).</p>
+    <button class="btn block" data-act="export">💾 Sauvegarder maintenant</button></section>`;
+}
+
 // ————— Rechargement forcé (garde les données) —————
-const APP_VERSION = 'v13';
+const APP_VERSION = 'v14';
 export async function hardReload() {
   if (!navigator.onLine) return toast('Il faut du réseau pour télécharger la nouvelle version');
   toast('Mise à jour de FORGE…');
@@ -388,4 +407,5 @@ function healthSync() {
 })();
 
 // l'accueil réutilise l'action « démarrer » de l'entraînement
-ROUTES[''].action = ROUTES.accueil.action = async (act, el, rr) => { if (act === 'start') return onTrainAction(act, el, rr); return onFeatureAction(act, el, rr); };
+ROUTES[''].action = ROUTES.accueil.action = async (act, el, rr) => { if (act === 'start') return onTrainAction(act, el, rr); if (act === 'export') return doExport(); return onFeatureAction(act, el, rr); };
+ROUTES[''].change = ROUTES.accueil.change = (act, el) => onProfileChange(act, el);
