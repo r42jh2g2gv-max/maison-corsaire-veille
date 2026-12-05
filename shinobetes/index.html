@@ -4832,7 +4832,7 @@ $('titleL').classList.remove('booting');
 <script>
 /* Application installable : fonctionne aussi sans internet */
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.ready.then(r=>{try{r.active&&r.active.postMessage('fill')}catch(e){}});
+  setTimeout(()=>navigator.serviceWorker.ready.then(r=>{try{r.active&&r.active.postMessage('fill')}catch(e){}}),25000);
   navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{
     reg.addEventListener('updatefound',()=>{const w=reg.installing;w&&w.addEventListener('statechange',()=>{
       if(w.state==='installed'&&navigator.serviceWorker.controller){const t=document.getElementById('toast');if(t){t.textContent='Nouvelle version du jeu prête ! Ferme et rouvre l’application pour l’avoir.';t.hidden=false;t.classList.add('show');setTimeout(()=>t.hidden=true,6000)}}})});
