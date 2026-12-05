@@ -42,7 +42,8 @@ html.ios #map{filter:saturate(1.12) contrast(1.06)}
 #app.inside #map{transform:none}#app.inside #sky{display:none}#app.flat #map{transform:perspective(1000px) rotateX(17deg) scale(1.24)}#app.flat #sky{display:none}
 #sky{position:absolute;left:0;top:0;width:100%;height:42%;display:block;pointer-events:none}
 #app:not(.inside):not(.flat) #map{transform-origin:50% 100%;transform:perspective(820px) rotateX(31deg) scale(1.42,1.36) translateY(4%)}
-#app:not(.inside):not(.flat) .tilt.top-b{display:none}#app.inside .tilt,#app.inside .grade{display:none}
+#app:not(.inside):not(.flat) .tilt.top-b{display:none}
+@media (max-aspect-ratio:4/5){#app:not(.inside):not(.flat) #map{transform-origin:50% 100%;transform:perspective(2600px) rotateX(24deg) scale(1.22,1.16) translateY(2%)}#sky{height:18%}}#app.inside .tilt,#app.inside .grade{display:none}
 .cine{position:absolute;inset:0;z-index:60;background:#000;overflow:hidden;cursor:pointer}.cine.out{animation:fo .5s forwards}@keyframes fo{to{opacity:0}}
 .cbg{position:absolute;inset:-4%;background-size:cover;background-position:center}.cbg.kb{animation:kb 9s ease-out forwards}@keyframes kb{from{transform:scale(1.12) translateX(2%)}to{transform:scale(1) translateX(0)}}
 .cart img{position:absolute;transform:translate(-50%,-100%);filter:drop-shadow(0 8px 8px rgba(0,0,0,.5));animation:rise .7s both}@keyframes rise{from{opacity:0;transform:translate(-50%,-80%)}}
@@ -1487,7 +1488,7 @@ const GSLOT={rambouillet:{herbe:0,chemin:1,foret:2},montfort:{herbe:0,chemin:1,f
   ville:{herbe:0,chemin:1,place:2,fleur:3},chevreuse:{herbe:0,chemin:1,eau:2,fleur:3},versailles:{herbe:0,chemin:1,fleur:2,eau:3},starnoult:{herbe:0,chemin:1,place:2,champ:3},plaisir:{herbe:0,chemin:2,place:3}};
 const GKIND={'s':'sable',',':'herbe','T':'herbe','r':'herbe','M':'herbe','f':'fleur','.':'chemin','G':'chemin','g':'foret','w':'eau','c':'champ'};
 const RTEX={givre:{herbe:'x_gv0',fleur:'x_gv0',chemin:'x_gv3',foret:'x_gv2',eau:'x_gv2',champ:'x_gv1',place:'x_gv1'},volc:{herbe:'x_vv0',fleur:'x_vv3',chemin:'x_vv1',foret:'x_vv2',eau:'x_vv2',champ:'x_vv3',place:'x_vv1'}};
-const SEASON=()=>{const o=S&&S.season;if(o&&o!=='auto')return o;const m=new Date().getMonth();return m===11||m<=1?'hiver':m>=8&&m<=10?'automne':'ete'};
+const SEASON=()=>{const o=S&&S.season;if(o&&o!=='auto')return o;const m=new Date().getMonth();return m>=8&&m<=10?'automne':'ete'};
 const STEX={hiver:{herbe:'x_wi0',fleur:'x_wi0',chemin:'x_wi1',champ:'x_wi0'}};
 function gTex(kind,x,y){{const rg=regionOf(x,y);if(rg){const k=RTEX[rg][kind];return k?XI(k):null}}if(kind==='sable')return XI('x_g_sable');if(kind==='eau'){const wa=XI((REG[y]||[])[x]===8?'x_wb0':'x_wa0');if(wa)return wa}{const se=SEASON(),T2=STEX[se];if(T2&&T2[kind]&&!(kind==='chemin'&&inPlaza(x,y))&&XI(T2[kind]))return XI(T2[kind])}const r=(REG[y]||[])[x],n=GTEX[r];if(!n)return null;const sl=GSLOT[n];let i=sl[kind];
   if(kind==='fleur'&&i===undefined)i=sl.herbe;if(kind==='chemin'&&sl.place!==undefined&&Math.abs(x-TP[r].x)<=4&&Math.abs(y-TP[r].y)<=3)i=sl.place;
