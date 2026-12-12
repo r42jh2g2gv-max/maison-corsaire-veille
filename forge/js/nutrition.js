@@ -9,6 +9,7 @@ import { renderPlan, onPlanAction, plannedFor, plannedLabel, toggleEaten } from 
 import { healthCard } from './health.js';
 import { ecartSheet, compensation } from './ecart.js';
 import { fetchT, isNetErr, pendingFood, registerHandler } from './offline.js';
+import { quickKcalSheet, photoChoiceSheet } from './quick.js';
 
 let day = today(), ntab = 'journal';
 const sum = (list) => list.reduce((a, e) => ({ kcal: a.kcal + (+e.kcal || 0), p: a.p + (+e.p || 0), c: a.c + (+e.c || 0), f: a.f + (+e.f || 0) }), { kcal: 0, p: 0, c: 0, f: 0 });
@@ -16,12 +17,51 @@ const shift = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDa
 export const guessMeal = () => { const h = new Date().getHours(); return h < 11 ? 'matin' : h < 15 ? 'midi' : h < 18 ? 'collation' : 'soir'; };
 
 export async function renderNutrition(view) {
-  view.innerHTML = `<div class="seg">${[['journal', 'Journal'], ['semaine', 'Menu semaine'], ['recettes', 'Recettes'], ['calc', 'Calculs']].map(([k, l]) => `<button class="${ntab === k ? 'on' : ''}" data-act="ntab" data-t="${k}">${l}</button>`).join('')}</div><div id="ntab"></div>`;
+  if (S.settings.nutriMode !== 'detail') return simpleNutrition(view);
+  view.innerHTML = `<button class="linkbtn" data-act="nmode" data-m="simple">‹ Revenir au mode simple</button><div class="seg">${[['journal', 'Journal'], ['semaine', 'Menu semaine'], ['recettes', 'Recettes'], ['calc', 'Calculs']].map(([k, l]) => `<button class="${ntab === k ? 'on' : ''}" data-act="ntab" data-t="${k}">${l}</button>`).join('')}</div><div id="ntab"></div>`;
   const el = $('#ntab', view);
   if (ntab === 'journal') await journal(el);
   if (ntab === 'semaine') await renderPlan(el);
   if (ntab === 'recettes') await recipeList(el);
   if (ntab === 'calc') calc(el);
+}
+
+// ————— Mode simple : objectif du jour + saisie kcal ou photo —————
+async function simpleNutrition(view) {
+  const p = S.profile;
+  const t = targets(p, day);
+  const g = goalOf(p);
+  const entries = (await food.all()).filter(e => e.date === day).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  const tot = sum(entries);
+  const left = Math.round(t.kcal - tot.kcal);
+  const pct = Math.min(1, tot.kcal / t.kcal);
+  const R = 70, C = 2 * Math.PI * R;
+  const adv = p ? adaptiveAdvice(p, (await body.all()).sort((a, b) => a.date.localeCompare(b.date))) : null;
+  const water = S.water[day] || 0;
+  view.innerHTML = `
+  <div class="daynav"><button class="icon-btn" data-act="dprev" aria-label="Jour précédent">‹</button><b>${day === today() ? 'Aujourd’hui' : fmtDate(day, { weekday: 'long', day: 'numeric', month: 'long' })}</b><button class="icon-btn" data-act="dnext" aria-label="Jour suivant">›</button></div>
+  <section class="card hero-kcal">
+    <svg viewBox="0 0 160 160" class="ring big" role="img" aria-label="${Math.round(tot.kcal)} kcal sur ${t.kcal}"><circle cx="80" cy="80" r="${R}" class="ring-bg"/><circle cx="80" cy="80" r="${R}" class="ring-fg ${left < -50 ? 'over' : ''}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}" transform="rotate(-90 80 80)"/>
+      <text x="80" y="76" text-anchor="middle" class="ring-n">${Math.abs(left)}</text><text x="80" y="96" text-anchor="middle" class="ring-l">${left >= 0 ? 'kcal restantes' : 'kcal en trop'}</text></svg>
+    <div class="hk-line"><span>Mangé <b>${Math.round(tot.kcal)}</b></span><span>Objectif <b>${t.kcal}</b></span>${S.health[day]?.active ? `<span>Brûlé <b>${S.health[day].active}</b></span>` : ''}</div>
+    <div class="macro p"><div class="row between"><span>Protéines</span><small>${Math.round(tot.p)} / ${t.p} g</small></div><div class="pbar"><i style="width:${Math.min(100, tot.p / t.p * 100)}%"></i></div></div>
+    <div class="goal-mini"><span>Objectif :</span>${Object.entries(GOALS).map(([k, v]) => `<button class="chip ${k === (p?.goal || 'recompo') ? 'on' : ''}" data-act="goal" data-g="${k}">${v.short}</button>`).join('')}</div>
+    <p class="small muted center">${g.desc}${t.dayType ? ` ${t.dayType === 'entrainement' ? 'Jour d’entraînement : un peu plus de glucides.' : 'Jour de repos : un peu moins de glucides.'}` : ''}</p>
+  </section>
+  <div class="bigactions">
+    <button class="bigact" data-act="qphoto"><span class="bi">📷</span><b>Photo</b><small>assiette ou étiquette</small></button>
+    <button class="bigact" data-act="qkcal"><span class="bi">✍️</span><b>Saisir</b><small>les calories</small></button>
+  </div>
+  <div class="row gap"><button class="btn ghost grow" data-act="ecart">🍻 Écart / soirée</button><button class="btn ghost grow" data-act="fadd" data-meal="${guessMeal()}">🔎 Chercher un aliment</button></div>
+  ${adv?.ready && adv.adjust ? `<section class="card adapt"><b>📉 Ajustement conseillé : ${adv.adjust > 0 ? '+' : ''}${adv.adjust} kcal/jour</b><p class="small">Ton poids évolue de ${adv.slope > 0 ? '+' : ''}${num(adv.slope, 2)} kg/sem pour ${adv.expected > 0 ? '+' : ''}${num(adv.expected, 2)} kg/sem visés.</p><button class="btn sm" data-act="adapt" data-v="${adv.adjust}">Appliquer</button></section>` : ''}
+  ${t.comp ? `<p class="small center">↘︎ Rattrapage d’un écart : −${t.comp} kcal aujourd’hui · <a href="#" data-act="comp-cancel">annuler</a></p>` : ''}
+  <section class="card daylist">
+    <div class="row between"><h3>Ma journée</h3><span class="muted small">${entries.length} ajout${entries.length > 1 ? 's' : ''}</span></div>
+    ${entries.length ? entries.map(e => `<button class="fitem" data-act="fedit" data-id="${e.id}"><div><b>${esc(e.name)}</b><small>${e.time ? `<span class="ftime">${e.time}</span> · ` : ''}${e.grams ? Math.round(e.grams) + ' g · ' : ''}P ${num(e.p, 0)} g</small></div><span>${e.pending ? '⏳' : Math.round(e.kcal)}</span></button>`).join('')
+      : '<p class="muted small center">Rien pour l’instant. Une photo ou un chiffre suffit 👆</p>'}
+  </section>
+  <section class="card water slim"><div class="row between"><b>💧 ${(water * 0.25).toLocaleString('fr-FR')} L</b><div class="row gap"><button class="btn ghost sm" data-act="water" data-d="-1">−</button><button class="btn sm" data-act="water" data-d="1">+ 25 cl</button></div></div></section>
+  <button class="linkbtn" data-act="nmode" data-m="detail">Mode détaillé : code-barres, menu de la semaine, recettes Cookidoo ›</button>`;
 }
 
 // ————— Journal —————
@@ -203,7 +243,7 @@ function quantity(f, meal, parent, date = day) {
 // ————— Photo de repas → calories —————
 const PHOTO_PROMPT = 'Estime les calories et macros du repas sur la photo jointe : identifie chaque aliment, estime le poids de chaque portion visible (taille de l’assiette, couverts et contenants comme repères), en restant réaliste.';
 
-function photoSheet(meal, rerender) {
+export function photoSheet(meal, rerender) {
   const hasKey = !!S.settings.apiKey;
   let img = null, file = null;
   const w = sheet(`<h3>📷 Calories par photo</h3>
@@ -473,6 +513,9 @@ function calc(el) {
 // ————— Actions —————
 export async function onNutritionAction(act, el, rerender) {
   if (act === 'ntab') { ntab = el.dataset.t; return rerender(); }
+  if (act === 'nmode') { S.settings.nutriMode = el.dataset.m; await kv.set('settings', S.settings); return rerender(); }
+  if (act === 'qkcal') return quickKcalSheet(day, rerender);
+  if (act === 'qphoto') return photoChoiceSheet(day, rerender);
   if (act.startsWith('plan-')) return onPlanAction(act, el, rerender);
   if (act === 'dprev') { day = shift(day, -1); return rerender(); }
   if (act === 'dnext') { day = shift(day, 1); return rerender(); }
