@@ -133,7 +133,10 @@ export async function missedCard() {
   const list = (await allSessions()).filter(s => new Date(s.date) >= start);
   const done = new Set(list.flatMap(s => [s.dayId, ...(s.dayIds || [])]));
   const skip = ((await kv.get('skip')) || {})[key] || [];
-  const missed = S.program.days.filter(d => d.weekday != null && d.weekday < td && !done.has(d.id) && !skip.includes(d.id));
+  // jamais avant le début du programme
+  const startKey = S.program.startDate || '0000';
+  const dayKeyOf = (wd) => { const d = new Date(start); d.setDate(start.getDate() + wd); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const missed = S.program.days.filter(d => d.weekday != null && d.weekday < td && dayKeyOf(d.weekday) >= startKey && !done.has(d.id) && !skip.includes(d.id));
   if (!missed.length) return '';
   const todayDay = S.program.days.find(d => d.weekday === td && !done.has(d.id));
   const m = missed[missed.length - 1];

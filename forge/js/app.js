@@ -1,16 +1,19 @@
 // FORGE — point d'entrée : navigation, accueil, profil & réglages.
-import { S, loadState, esc, $, $$, toast, sheet, confirmBox, targets, today, num, fmtDate, ACTIVITY, unlockAudio, exById, GOALS, WEEKDAYS, defaultTrainingDays } from './ui.js';
+import { S, loadState, esc, ic, $, $$, toast, sheet, confirmBox, targets, today, num, fmtDate, ACTIVITY, unlockAudio, exById, GOALS, WEEKDAYS, defaultTrainingDays } from './ui.js';
 import { healthCard, importFromClipboard, saveHealth, runShortcut, exportDayText, SHORTCUT_GUIDE_V2, SHORTCUT_TEMPLATE, SC_IN, SC_OUT } from './health.js';
-import { kv, body, food, exportAll, importAll, wipe } from './db.js';
+import { kv, body, food, sessions, exportAll, importAll, wipe } from './db.js';
 import { generateProgram, weekInfo, applyBlock, dayForDate, dayMinutes, WEEKDAY_LONG, fitProgramToTime } from './data.js';
 import { initOffline } from './offline.js';
 import { missedCard, onFeatureAction, setReviewOffset } from './features.js';
 import { PRICES } from './claude.js';
-import { chronoSheet, renderTrain, onTrainAction, onTrainChange, renderSession, onSessionAction, onSessionInput, allSessions, stopRest, adjustRest, prescription } from './train.js';
+import { saveActiveAsSession, chronoSheet, renderTrain, onTrainAction, onTrainChange, renderSession, onSessionAction, onSessionInput, allSessions, stopRest, adjustRest, prescription } from './train.js';
 import { renderProgress, onProgressAction, onProgressChange, setProgressTab } from './progress.js';
 import { renderNutrition, onNutritionAction } from './nutrition.js';
 import { renderCoach, onCoachAction, onCoachChange, onCoachSubmit } from './coach.js';
 import { hr } from './devices.js';
+import { quickKcalSheet, photoChoiceSheet } from './quick.js';
+import { ecartSheet } from './ecart.js';
+import { scanSheet } from './scan.js';
 import { bindCharts } from './charts.js';
 
 const ROUTES = {
@@ -19,7 +22,7 @@ const ROUTES = {
   entrainement: { title: 'Entraînement', render: renderTrain, tab: 'entrainement', action: onTrainAction, change: onTrainChange },
   seance: { title: 'Séance', render: renderSession, tab: 'entrainement', action: onSessionAction, input: onSessionInput },
   progres: { title: 'Progrès', render: renderProgress, tab: 'progres', action: onProgressAction, change: onProgressChange },
-  nutrition: { title: 'Nutrition', render: renderNutrition, tab: 'nutrition', action: onNutritionAction },
+  nutrition: { title: 'Repas', render: renderNutrition, tab: 'nutrition', action: onNutritionAction },
   coach: { title: 'Coach Claude', render: renderCoach, tab: 'coach', action: onCoachAction, change: onCoachChange },
   profil: { title: 'Profil & réglages', render: renderProfile, tab: '', action: onProfileAction, change: onProfileChange },
 };
@@ -92,42 +95,112 @@ async function renderHome(view) {
   if (scheduled && !todayDay) {
     const wd = (new Date().getDay() + 6) % 7;
     const up = [...S.program.days].filter(d => d.weekday != null).sort((a, b) => ((a.weekday - wd + 7) % 7) - ((b.weekday - wd + 7) % 7))[0];
-    if (up) { next = up; nextLabel = `Repos aujourd’hui · prochaine : ${WEEKDAY_LONG[up.weekday].toLowerCase()}`; }
+    if (up) { next = up; nextLabel = `Repos aujourd’hui · prochaine ${WEEKDAY_LONG[up.weekday].toLowerCase()}`; }
   }
-  const doneToday = todayDay && thisWeek.some(s => (s.dayId === todayDay.id || (s.dayIds || []).includes(todayDay.id)) && new Date(s.date).toDateString() === new Date().toDateString());
-  const todayFood = (await food.all()).filter(f => f.date === today());
+  const isToday = (d) => new Date(d).toDateString() === new Date().toDateString();
+  const doneToday = thisWeek.some(s => isToday(s.date));
+  const allFood = await food.all();
+  const todayFood = allFood.filter(f => f.date === today());
   const kcal = todayFood.reduce((a, f) => a + (+f.kcal || 0), 0), prot = todayFood.reduce((a, f) => a + (+f.p || 0), 0);
   const bodies = (await body.all()).sort((a, b) => a.date.localeCompare(b.date));
-  const lastB = bodies[bodies.length - 1], prevB = bodies.length > 1 ? bodies[0] : null;
-  const delta = lastB && prevB ? lastB.weight - prevB.weight : null;
+  const lastB = bodies[bodies.length - 1], firstB = bodies.length > 1 ? bodies[0] : null;
+  const delta = lastB && firstB ? lastB.weight - firstB.weight : null;
   const h = new Date().getHours();
+  const left = Math.round(t.kcal - kcal), pct = Math.min(1, kcal / t.kcal);
+  const R = 46, C = 2 * Math.PI * R;
+  const hh = S.health[today()];
+  // semaine : 7 pastilles
+  const wdNow = (new Date().getDay() + 6) % 7;
+  const days7 = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(ws); d.setDate(ws.getDate() + i);
+    const key = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const done = list.some(s => new Date(s.date).toDateString() === d.toDateString());
+    const planned = S.program?.days.some(x => x.weekday === i);
+    const ate = allFood.some(f => f.date === key);
+    return `<div class="wd ${done ? 'done' : planned ? 'plan' : ''} ${i === wdNow ? 'now' : ''} ${i > wdNow ? 'future' : ''}"><i>${done ? '✓' : WEEKDAYS[i][0]}</i><s class="${ate ? 'ate' : ''}"></s></div>`;
+  }).join('');
   view.innerHTML = `
   <section class="greet"><div class="eyebrow">${fmtDate(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-    <h1>${h < 12 ? 'Bonjour' : h < 18 ? 'Salut' : 'Bonsoir'} ${esc(p.name || '')} 👊</h1></section>
-  ${S.active ? `<a class="card resume" href="#/seance"><b>▶ Reprendre la séance</b><span>${esc(S.active.name)}</span></a>` : ''}
+    <h1>${h < 12 ? 'Bonjour' : h < 18 ? 'Salut' : 'Bonsoir'} ${esc(p.name || '')}</h1></section>
+  ${S.active ? `<a class="card resume" href="#/seance"><b>${ic('play')} Reprendre ta séance</b><span>${esc(S.active.name)}</span></a>` : ''}
+  ${safariWarning()}
+  ${await backupCard()}
   ${await missedCard()}
-  ${[0, 1].includes(new Date().getDay()) ? `<a class="card review-cta" href="#/progres" data-review="1"><b>📊 Ton bilan de la semaine est prêt</b><span>›</span></a>` : ''}
+  <section class="card today">
+    <div class="tg">
+      <a href="#/nutrition" class="tring" aria-label="Calories du jour"><svg viewBox="0 0 110 110" class="ring"><circle cx="55" cy="55" r="${R}" class="ring-bg"/><circle cx="55" cy="55" r="${R}" class="ring-fg ${left < -50 ? 'over' : ''}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}" transform="rotate(-90 55 55)"/>
+        <text x="55" y="53" text-anchor="middle" class="ring-n sm">${Math.abs(left)}</text><text x="55" y="69" text-anchor="middle" class="ring-l">${left >= 0 ? 'restantes' : 'en trop'}</text></svg></a>
+      <div class="tstats">
+        <div><span>Calories</span><b>${Math.round(kcal)} <small>/ ${t.kcal}</small></b></div>
+        <div><span>Protéines</span><b>${Math.round(prot)} <small>/ ${t.p} g</small></b><div class="pbar thin"><i style="width:${Math.min(100, prot / t.p * 100)}%"></i></div></div>
+        ${hh ? `<div><span>Montre</span><b>${hh.steps != null ? hh.steps.toLocaleString('fr-FR') + ' <small>pas</small>' : ''} ${hh.active ? hh.active + ' <small>kcal</small>' : ''}</b></div>` : ''}
+      </div>
+    </div>
+    <div class="row gap"><button class="btn grow" data-act="qphoto">${ic('camera')} Photo repas</button><button class="btn ghost grow" data-act="qkcal">${ic('pen')} Saisir kcal</button></div>
+  </section>
   ${next ? `<section class="card next">
-    <div class="eyebrow">${nextLabel} · Semaine ${info.week} · ${info.phase}</div>
-    <h2>${esc(next.name)}${doneToday ? ' ✓' : ''}</h2>
-    <div class="muted small">≈ ${dayMinutes(next, S.program.periodize !== false)} min max · ${next.items.length} exercices</div>
-    <ul class="exlist">${next.items.slice(0, 6).map(it => `<li><span>${esc(exById(it.exId).name)}</span><small>${prescription(applyBlock(it, info))}</small></li>`).join('')}</ul>
-    <button class="btn block" data-act="start" data-id="${next.id}">Démarrer maintenant</button>
-  </section>` : ''}
-  <div class="stats4">
-    <a class="stat" href="#/entrainement"><b>${thisWeek.length}/${S.program?.days.length || p.days}</b><small>séances cette semaine</small></a>
-    <a class="stat" href="#/nutrition"><b>${Math.round(kcal)}</b><small>/ ${t.kcal} kcal</small></a>
-    <a class="stat" href="#/nutrition"><b>${Math.round(prot)} g</b><small>/ ${t.p} g protéines</small></a>
-    <a class="stat" href="#/progres"><b>${lastB ? num(lastB.weight) : num(p.weight)} kg</b><small>${delta != null ? (delta <= 0 ? '' : '+') + num(delta) + ' kg depuis le début' : 'poids'}</small></a>
+    <div class="eyebrow">${nextLabel}${info.phase && !info.off ? ' · ' + info.phase : ''}</div>
+    <div class="row between"><h2>${esc(next.name.replace(/^[A-Za-zéû]+ · /, ''))}${doneToday && todayDay ? ' ✓' : ''}</h2></div>
+    <div class="nmeta"><span>${ic('timer')} ${dayMinutes(next, S.program.periodize !== false)} min</span><span>${ic('dumbbell')} ${next.items.length} exercices</span></div>
+    <div class="exchips">${next.items.slice(0, 5).map(it => `<span>${esc(exById(it.exId).name)}</span>`).join('')}${next.items.length > 5 ? `<span>+${next.items.length - 5}</span>` : ''}</div>
+    <button class="btn block big" data-act="start" data-id="${next.id}">${doneToday && todayDay ? 'Refaire une séance' : 'Démarrer'}</button>
+  </section>` : `<a class="card" href="#/entrainement"><b>Choisis ton programme ›</b></a>`}
+  <section class="card week"><div class="row between"><h3>Ma semaine</h3><span class="muted small">${thisWeek.length}/${S.program?.days.length || p.days} séances</span></div><div class="wstrip">${days7}</div></section>
+  <div class="tiles">
+    <a class="tile" href="#/progres"><b>${lastB ? num(lastB.weight) : num(p.weight)} kg</b><small>${delta != null && Math.abs(delta) >= 0.1 ? (delta < 0 ? '↘ ' : '↗ ') + num(Math.abs(delta)) + ' kg' : 'poids'}</small></a>
+    <a class="tile" href="#/coach">${ic('spark')}<small>Coach</small></a>
+    <button class="tile" data-act="hsync">${ic('watch')}<small>Montre</small></button>
   </div>
-  <div class="quick">
-    <a class="qbtn" href="#/nutrition">🍽<span>Repas</span></a>
-    <a class="qbtn" href="#/progres">📏<span>Mesure</span></a>
-    <a class="qbtn" href="#/coach">🤖<span>Coach</span></a>
-    <a class="qbtn" href="#/profil">⚙️<span>Réglages</span></a>
-  </div>
-  ${healthCard()}
+  ${[0, 1].includes(new Date().getDay()) ? `<a class="card review-cta" href="#/progres" data-review="1"><b>📊 Ton bilan de la semaine</b><span>›</span></a>` : ''}
   ${tip(info, thisWeek.length, prot, t)}`;
+}
+
+// ————— Bouton ＋ : actions rapides —————
+function fabSheet() {
+  const todayDay = dayForDate(S.program);
+  const w = sheet(`<h3>Ajouter</h3>
+    <div class="fabgrid">
+      <button data-f="photo">${ic('camera')}Photo repas</button>
+      <button data-f="kcal">${ic('pen')}Saisir kcal</button>
+      <button data-f="ecart">${ic('glass')}Écart</button>
+      <button data-f="seance">${ic('play')}${S.active ? 'Reprendre séance' : todayDay ? 'Séance du jour' : 'Séance'}</button>
+      <button data-f="poids">${ic('scale')}Mon poids</button>
+      <button data-f="chrono">${ic('timer')}Chrono</button>
+      <button data-f="eau">${ic('drop')}+ 25 cl d’eau</button>
+      <button data-f="scan">${ic('body')}Scan corps</button>
+    </div>`);
+  w.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    const f = b.dataset.f; w.close();
+    await new Promise(r => setTimeout(r, 230));
+    if (!S.profile && f !== 'chrono') { location.hash = '#/profil'; return; }
+    if (f === 'photo') photoChoiceSheet(today(), render);
+    if (f === 'kcal') quickKcalSheet(today(), render);
+    if (f === 'ecart') ecartSheet(today(), render);
+    if (f === 'chrono') chronoSheet();
+    if (f === 'coach') location.hash = '#/coach';
+    if (f === 'scan') scanSheet(render);
+    if (f === 'eau') { S.water[today()] = (S.water[today()] || 0) + 1; await kv.set('water', S.water); toast(`💧 ${((S.water[today()]) * 0.25).toLocaleString('fr-FR')} L aujourd’hui`); render(); }
+    if (f === 'seance') { if (S.active) location.hash = '#/seance'; else if (todayDay) onTrainAction('start', { dataset: { id: todayDay.id } }, render); else location.hash = '#/entrainement'; }
+    if (f === 'poids') weightSheet();
+  });
+}
+
+function weightSheet() {
+  const w = sheet(`<h3>⚖️ Mon poids</h3>
+    <div class="kcal-input"><input type="number" inputmode="decimal" step="0.1" id="wk" value="${S.profile?.weight || ''}"><span>kg</span></div>
+    <p class="small muted center">Le matin, à jeun, après être passé aux toilettes : c’est la mesure la plus fiable.</p>
+    <button class="btn block big" id="wok">Enregistrer</button>`, { onClose: render });
+  setTimeout(() => $('#wk', w).select(), 80);
+  $('#wok', w).onclick = async () => {
+    const v = +$('#wk', w).value; if (!v || v < 25 || v > 400) return toast('Poids invalide');
+    const all = await body.all(), same = all.find(x => x.date === today());
+    const e = { ...(same || { id: 'b' + Date.now().toString(36), date: today() }), weight: v };
+    if (e.bf) e.lean = Math.round(v * (1 - e.bf / 100) * 10) / 10;
+    await body.put(e);
+    S.profile.weight = v; await kv.set('profile', S.profile);
+    toast(`${String(v).replace('.', ',')} kg enregistré ✓`); w.close();
+  };
 }
 
 function tip(info, n, prot, t) {
@@ -145,13 +218,20 @@ function welcome() {
     <h1>Forge ton corps sur mesure</h1>
     <p>Programme hybride <b>force · muscle · cardio · endurance</b>, suivi des séances avec temps de repos, graphiques de progression, photos, calories et coach Claude.</p>
     <a class="btn block" href="#/profil">Créer mon profil (1 min)</a>
-    <p class="muted small">Tes données restent sur ton téléphone.</p>
+    <label class="btn ghost block">♻️ J’ai une sauvegarde : la restaurer<input type="file" accept="application/json,.json" data-act="import" hidden></label>
+    <p class="muted small">Tes données restent sur ton téléphone. Pense à les sauvegarder chaque semaine (Profil → Sauvegarder).</p>
   </section>`;
 }
 
 // ————— Profil & réglages —————
 async function renderProfile(view) {
   S.usage = (await kv.get('usage')) || {};
+  setTimeout(async () => {
+    const el = document.getElementById('datacount'); if (!el) return;
+    const [ss, ff, bb] = [await sessions.all(), await food.all(), await body.all()];
+    const last = await kv.get('lastBackup');
+    el.innerHTML = `Sur ${isStandalone() ? 'l’app (icône)' : 'Safari'} : <b>${ss.length} séance${ss.length > 1 ? 's' : ''}</b>, <b>${ff.length} aliment${ff.length > 1 ? 's' : ''}</b>, <b>${bb.length} mesure${bb.length > 1 ? 's' : ''}</b>. Dernière sauvegarde : ${last ? new Date(last).toLocaleDateString('fr-FR') : 'jamais'}.`;
+  }, 50);
   const p = S.profile || { sex: 'h', age: 30, height: 178, weight: 80, goal: 'recompo', level: 'inter', days: 4, equipment: 'salle', activity: 1.45 };
   const st = S.settings;
   const sel = (name, opts, val) => `<select name="${name}">${opts.map(([k, l]) => `<option value="${k}" ${String(k) === String(val) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -231,7 +311,8 @@ async function renderProfile(view) {
   </section>
 
   <section class="card"><h2>Mes données</h2>
-    <p class="small muted">Tout est stocké sur cet appareil. Fais une sauvegarde régulièrement (ex : dans iCloud Drive / Google Drive).</p>
+    <p class="small" id="datacount">…</p>
+    <p class="small muted">Tout est stocké sur cet appareil. <b>Supprimer l’icône FORGE efface toutes les données</b> : sauvegarde chaque semaine et choisis « Enregistrer dans Fichiers » → iCloud Drive.</p>
     <div class="row gap wrap"><button class="btn ghost grow" data-act="export">⇩ Sauvegarder</button>
     <label class="btn ghost grow">⇧ Restaurer<input type="file" accept="application/json,.json" data-act="import" hidden></label></div>
     <button class="btn ghost danger block" data-act="wipe">Tout effacer</button>
@@ -295,14 +376,7 @@ async function onProfileAction(act, el) {
     if (hr.device) { hr.disconnect(); render(); return; }
     try { const n = await hr.connect(); toast('Connecté : ' + n); hr.listeners.add(() => { }); render(); } catch (e) { if (e.name !== 'NotFoundError') toast(e.message, 5000); }
   }
-  if (act === 'export') {
-    const data = await exportAll(true);
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-    const name = `forge-sauvegarde-${today()}.json`;
-    const file = new File([blob], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Sauvegarde FORGE' }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  }
+  if (act === 'export') return doExport();
   if (act === 'wipe') {
     if (!(await confirmBox('Effacer TOUTES tes données (séances, photos, repas, profil) ? Irréversible.', 'Tout effacer'))) return;
     await wipe(); await loadState(); toast('Données effacées'); location.hash = '#/';
@@ -329,8 +403,37 @@ async function onProfileChange(act, el) {
   if (act === 'import-activity') return onTrainChange(act, el, () => { location.hash = '#/entrainement'; });
 }
 
+// ————— Sauvegarde —————
+export async function doExport() {
+  const data = await exportAll(true);
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const name = `forge-sauvegarde-${today()}.json`;
+  const file = new File([blob], name, { type: 'application/json' });
+  const done = async () => { await kv.set('lastBackup', Date.now()); toast('Sauvegarde faite ✓ Garde-la dans Fichiers → iCloud Drive', 4000); render(); };
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Sauvegarde FORGE' }); return done(); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  return done();
+}
+async function backupCard() {
+  const last = await kv.get('lastBackup');
+  const age = last ? (Date.now() - last) / 86400000 : null;
+  if (age != null && age < 6) return '';
+  const has = (await sessions.all()).length + (await food.all()).length + (await body.all()).length;
+  if (has < 3) return '';
+  return `<section class="banner backup"><span>💾</span><div><b>${last ? `Sauvegarde il y a ${Math.floor(age)} j` : 'Aucune sauvegarde'}</b><small>Tes données ne sont que sur ce téléphone</small></div><button class="btn sm" data-act="export">Sauvegarder</button></section>`;
+}
+
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function safariWarning() {
+  if (isStandalone() || !/iPhone|iPad/.test(navigator.userAgent)) return '';
+  return `<details class="banner warnb"><summary><span>⚠️</span><div><b>Tu es dans Safari, pas dans l’app</b><small>Les données ici sont séparées de l’icône FORGE · pourquoi ?</small></div></summary>
+    <p class="small">Sur iPhone, FORGE dans Safari et FORGE depuis l’icône de l’écran d’accueil ont <b>deux mémoires séparées</b>. Utilise toujours l’icône. Si tes données sont ici : Profil → Sauvegarder, puis Restaurer dans l’app.</p></details>`;
+}
+
 // ————— Rechargement forcé (garde les données) —————
-const APP_VERSION = 'v13';
+const APP_VERSION = 'v18';
 export async function hardReload() {
   if (!navigator.onLine) return toast('Il faut du réseau pour télécharger la nouvelle version');
   toast('Mise à jour de FORGE…');
@@ -374,11 +477,15 @@ function healthSync() {
 (async () => {
   await loadState();
   $('#chronoBtn').onclick = () => chronoSheet();
+  $('#fab').onclick = () => fabSheet();
   if (/[?&]reboot\b/.test(location.search) && navigator.onLine) { history.replaceState(null, '', location.pathname + location.hash); hardReload(); return; }
   let lp; const t = $('#title');
   t.addEventListener('pointerdown', () => { lp = setTimeout(async () => { if (await confirmBox('Recharger FORGE (dernière version) ? Tes données sont conservées.', 'Recharger')) hardReload(); }, 900); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => t.addEventListener(ev, () => clearTimeout(lp)));
   window.addEventListener('forge:refresh', () => { if (!document.querySelector('.sheet-wrap')) render(); });
+  if (S.active && Date.now() - Math.max(S.active.start, ...S.active.exercises.flatMap(x => (x.sets || []).map(s => s.at || 0))) > 5 * 3600000) {
+    if (await saveActiveAsSession('enregistrée automatiquement')) setTimeout(() => toast('Ta séance d’hier était restée ouverte : elle a été enregistrée ✓', 5000), 800);
+  }
   if (location.hash.startsWith('#/seance') && !S.active) location.hash = '#/';
   await render();
   $('#splash')?.remove();
@@ -388,4 +495,5 @@ function healthSync() {
 })();
 
 // l'accueil réutilise l'action « démarrer » de l'entraînement
-ROUTES[''].action = ROUTES.accueil.action = async (act, el, rr) => { if (act === 'start') return onTrainAction(act, el, rr); return onFeatureAction(act, el, rr); };
+ROUTES[''].action = ROUTES.accueil.action = async (act, el, rr) => { if (act === 'start') return onTrainAction(act, el, rr); if (act === 'export') return doExport(); if (act === 'qphoto') return photoChoiceSheet(today(), rr); if (act === 'qkcal') return quickKcalSheet(today(), rr); return onFeatureAction(act, el, rr); };
+ROUTES[''].change = ROUTES.accueil.change = (act, el) => onProfileChange(act, el);

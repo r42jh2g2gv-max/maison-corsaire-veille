@@ -34,6 +34,35 @@ export const saveProgram = () => kv.set('program', S.program);
 export const saveActive = () => kv.set('active', S.active);
 export const exById = (id) => exByIdBase(id, S.custom) || { id, name: id, muscle: '—', unit: 'kg', kind: 'hyper', inc: 2.5, met: 5 };
 
+
+// ——— Icônes (SVG au trait) ———
+const ICON_PATHS = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.6v.01"/>',
+  dots: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+  timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.8l2.4 1.6M9.5 3h5"/>',
+  heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.1 4.1 0 0 1 12 7.4a4.1 4.1 0 0 1 7.5 2.4C19.5 15.4 12 20 12 20z"/>',
+  play: '<path d="M8 5.5l11 6.5-11 6.5z"/>',
+  trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  camera: '<path d="M4 8.5h3.2L9 6h6l1.8 2.5H20V19H4z"/><circle cx="12" cy="13.5" r="3.4"/>',
+  pen: '<path d="M4 20h4L19.5 8.5l-4-4L4 16z M13.5 6.5l4 4"/>',
+  glass: '<path d="M7 3.5h10l-1.2 8.3a3.8 3.8 0 0 1-7.6 0zM12 15.6V21M8.5 21h7"/>',
+  scale: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 10a4.2 4.2 0 0 1 7 0M12 10l1.4 1.8"/>',
+  drop: '<path d="M12 3.5s6 6.3 6 10.6a6 6 0 0 1-12 0C6 9.8 12 3.5 12 3.5z"/>',
+  body: '<circle cx="12" cy="4.8" r="2"/><path d="M6 9h12M12 9v5.5M9 21l3-6.5 3 6.5"/>',
+  watch: '<rect x="7" y="6.5" width="10" height="11" rx="3"/><path d="M9 6.5l.8-3h4.4l.8 3M9 17.5l.8 3h4.4l.8-3M12 10v2.2l1.4 1"/>',
+  spark: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z M18 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+  tag: '<path d="M3.5 12.2V4h8.2l9 9-8.2 8.2z"/><circle cx="8" cy="8.5" r="1.3"/>',
+  plate: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>',
+  chevron: '<path d="M9 5l7 7-7 7"/>',
+  flame: '<path d="M12 21c-4 0-6.5-2.7-6.5-6.2C5.5 10 10 8.5 9.5 3c3.5 2 5 5 4.6 7.6 1-.6 1.6-1.7 1.8-3 1.6 1.5 2.6 3.8 2.6 6.2 0 4.2-2.5 7.2-6.5 7.2z"/>',
+  dumbbell: '<path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/>',
+  save: '<path d="M5 4h11l3 3v13H5z M8 4v5h7V4 M8 20v-6h8v6"/>',
+};
+export const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
+
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
