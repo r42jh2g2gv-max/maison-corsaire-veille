@@ -4,6 +4,7 @@ import { body, photos, uid, kv } from './db.js';
 import { lineChart, barChart, bindCharts } from './charts.js';
 import { allSessions } from './train.js';
 import { bfGoalCard, reviewHtml, onFeatureAction } from './features.js';
+import { scanCard, onScanAction } from './scan.js';
 
 let tab = 'perf', exSel = null, bodyMetric = 'weight';
 export const setProgressTab = (t) => { tab = t; };
@@ -90,7 +91,9 @@ async function corps(el) {
   const goalW = +p.goalWeight, goalBF = +p.goalBF;
   const prog = (cur, start, goal) => (!cur || !start || !goal || start === goal) ? null : Math.max(0, Math.min(100, ((start - cur) / (start - goal)) * 100));
   const pw = prog(+last.weight, +first.weight, goalW), pb = prog(+last.bf, +first.bf, goalBF);
+  const scanHtml = await scanCard();
   el.innerHTML = `
+  ${scanHtml}
   <section class="card">
     <div class="row between"><h3>Mon corps sur mesure</h3><button class="btn sm" data-act="body-add">+ Mesure</button></div>
     <div class="stats3">
@@ -188,6 +191,7 @@ async function compareView(ids) {
 }
 
 export async function onProgressAction(act, el, rerender) {
+  if (act.startsWith('scan-')) return onScanAction(act, el, rerender);
   if (['setbf', 'setgoal', 'review-week'].includes(act)) return onFeatureAction(act, el, rerender);
   if (act === 'ptab') { tab = el.dataset.t; compareSel = []; return rerender(); }
   if (act === 'bmetric') { bodyMetric = el.dataset.m; return rerender(); }

@@ -13,6 +13,7 @@ import { renderCoach, onCoachAction, onCoachChange, onCoachSubmit } from './coac
 import { hr } from './devices.js';
 import { quickKcalSheet, photoChoiceSheet } from './quick.js';
 import { ecartSheet } from './ecart.js';
+import { scanSheet } from './scan.js';
 import { bindCharts } from './charts.js';
 
 const ROUTES = {
@@ -166,7 +167,7 @@ function fabSheet() {
       <button data-f="poids"><span>⚖️</span>Mon poids</button>
       <button data-f="chrono"><span>⏱</span>Chrono</button>
       <button data-f="eau"><span>💧</span>+ 25 cl d’eau</button>
-      <button data-f="coach"><span>🤖</span>Coach</button>
+      <button data-f="scan"><span>🧍</span>Scan corps</button>
     </div>`);
   w.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-f]'); if (!b) return;
@@ -178,6 +179,7 @@ function fabSheet() {
     if (f === 'ecart') ecartSheet(today(), render);
     if (f === 'chrono') chronoSheet();
     if (f === 'coach') location.hash = '#/coach';
+    if (f === 'scan') scanSheet(render);
     if (f === 'eau') { S.water[today()] = (S.water[today()] || 0) + 1; await kv.set('water', S.water); toast(`💧 ${((S.water[today()]) * 0.25).toLocaleString('fr-FR')} L aujourd’hui`); render(); }
     if (f === 'seance') { if (S.active) location.hash = '#/seance'; else if (todayDay) onTrainAction('start', { dataset: { id: todayDay.id } }, render); else location.hash = '#/entrainement'; }
     if (f === 'poids') weightSheet();
@@ -431,7 +433,7 @@ function safariWarning() {
 }
 
 // ————— Rechargement forcé (garde les données) —————
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 export async function hardReload() {
   if (!navigator.onLine) return toast('Il faut du réseau pour télécharger la nouvelle version');
   toast('Mise à jour de FORGE…');
