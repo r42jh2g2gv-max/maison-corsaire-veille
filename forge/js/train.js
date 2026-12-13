@@ -1,5 +1,5 @@
 // FORGE — programme, séance en direct, minuteurs de repos et d'intervalles, historique.
-import { S, esc, $, $$, exById, saveProgram, archiveProgram, WEEKDAYS, saveActive, toast, sheet, confirmBox, beep, unlockAudio, fmtTime, fmtDur, fmtDate, num, round, e1rm, sessionKcal } from './ui.js';
+import { S, esc, $, $$, ic, exById, saveProgram, archiveProgram, WEEKDAYS, saveActive, toast, sheet, confirmBox, beep, unlockAudio, fmtTime, fmtDur, fmtDate, num, round, e1rm, sessionKcal } from './ui.js';
 import { sessions, kv, uid } from './db.js';
 import { EXERCISES, MUSCLES, makeItem, weekInfo, applyBlock, generateProgram, PRESETS, dayMinutes, WEEKDAY_LONG, fitProgramToTime, fitDayToTime } from './data.js';
 import { hr, parseActivity } from './devices.js';
@@ -308,7 +308,7 @@ function buildEx(it, list) {
   const ex = exById(it.exId);
   const last = lastPerf(it.exId, list);
   const sug = suggest(it, last, ex);
-  const o = { exId: it.exId, role: it.role, target: it, last: lastText(last), sug };
+  const o = { exId: it.exId, role: it.role, target: it, last: lastText(last), sug, prev: (last?.ex.sets || []).filter(z => z.done).map(z => (z.secs !== undefined ? { secs: z.secs } : { w: z.w, r: z.r })) };
   if (it.role === 'cardio') o.cardio = { minutes: it.minutes || '', km: '', hr: '', kcal: '', done: false };
   else if (it.role === 'hiit') o.hiit = { rounds: it.rounds || 8, work: it.work || 30, restWork: it.restWork || 90, done: 0 };
   else o.sets = Array.from({ length: it.sets || 3 }, () => it.secs ? { secs: sug?.secs || it.secs, done: false } : { w: sug?.w ?? '', r: sug?.r ?? '', done: false });
@@ -323,7 +323,7 @@ export async function saveActiveAsSession(reason = '') {
     let volume = 0;
     for (const x of a.exercises) for (const s of x.sets || []) if (s.done && s.secs === undefined) volume += (+s.w || 0) * (+s.r || 0);
     const lastAt = Math.max(a.start, ...a.exercises.flatMap(x => (x.sets || []).map(s => s.at || 0)));
-    const d = { id: a.id, date: new Date(a.start).toISOString(), name: a.name, dayId: a.dayId, dayIds: a.dayIds || [], week: a.week, minutes: Math.max(1, Math.round((lastAt - a.start) / 60000)), volume: Math.round(volume), exercises: a.exercises.map(({ last, sug, ...rest }) => rest), note: (a.note || '') + (reason ? ` (${reason})` : '') };
+    const d = { id: a.id, date: new Date(a.start).toISOString(), name: a.name, dayId: a.dayId, dayIds: a.dayIds || [], week: a.week, minutes: Math.max(1, Math.round((lastAt - a.start) / 60000)), volume: Math.round(volume), exercises: a.exercises.map(({ last, sug, prev, open, ...rest }) => rest), note: (a.note || '') + (reason ? ` (${reason})` : '') };
     d.kcal = sessionKcal(d, S.profile?.weight);
     await sessions.put(d); invalidateSessions();
   }
@@ -362,19 +362,17 @@ export async function renderSession(view) {
   if (!a) { view.innerHTML = `<section class="card hero"><h2>Aucune séance en cours</h2><a class="btn" href="#/entrainement">Choisir une séance</a></section>`; return; }
   requestWakeLock();
   view.innerHTML = `
-  <section class="card sess-head">
-    <div class="row between"><div><div class="eyebrow">Semaine ${a.week || '-'} · ${esc(a.phase || '')}</div><h2>${esc(a.name)}</h2></div>
+  <section class="sess-top">
+    <div class="row between"><div class="grow"><div class="eyebrow">${a.week ? 'Semaine ' + a.week : 'Séance'}${a.phase ? ' · ' + esc(a.phase) : ''}</div><h2>${esc(a.name.replace(/^[A-Za-zéû]+ · /, ''))}</h2></div>
       <div class="clock" id="elapsed">0:00</div></div>
-    <div class="row gap wrap">
-      <button class="chip hrchip" data-act="hr">${hr.device ? `❤ <b id="bpm">${hr.bpm ?? '…'}</b> bpm` : '❤ Connecter cardio'}</button>
-      <span class="chip" id="sprog"></span>
-      <button class="chip" data-act="chrono">⏱ Chrono</button>
-    </div>
+    <div class="sprogbar"><i id="sprogi"></i></div>
+    <div class="row between sess-meta"><span id="sprog"></span>
+      <span class="row gap"><button class="pill ${hr.device ? 'live' : ''}" data-act="hr">${ic('heart')}${hr.device ? `<b id="bpm">${hr.bpm ?? '…'}</b>` : 'Cardio'}</button><button class="pill" data-act="chrono">${ic('timer')}Chrono</button></span></div>
   </section>
   ${a.exercises.map((x, i) => exCard(x, i)).join('')}
-  <button class="btn ghost block" data-act="add-ex">+ Ajouter un exercice</button>
+  <button class="btn ghost block" data-act="add-ex">${ic('plus')} Ajouter un exercice</button>
   <label class="field">Notes de séance<textarea data-k="note" rows="2" placeholder="Sensations, douleurs, énergie…">${esc(a.note || '')}</textarea></label>
-  <div class="row gap"><button class="btn ghost danger grow" data-act="cancel">Abandonner</button><button class="btn grow" data-act="finish">Terminer la séance</button></div>`;
+  <div class="row gap"><button class="btn ghost danger" data-act="cancel">Abandonner</button><button class="btn grow big" data-act="finish">Terminer la séance</button></div>`;
   updateProgress();
   clearInterval(tick);
   tick = setInterval(() => { const el = $('#elapsed'); if (!el) return clearInterval(tick); el.textContent = fmtTime((Date.now() - a.start) / 1000); }, 1000);
@@ -382,50 +380,85 @@ export async function renderSession(view) {
   hr.listeners.add(b => { const el = $('#bpm'); if (el) el.textContent = b ?? '—'; });
 }
 
+const prevTxt = (p, timed) => !p ? '—' : timed ? `${p.secs || '—'} s` : (+p.w ? `${num(p.w)}×${p.r ?? '—'}` : `${p.r ?? '—'} reps`);
+
 function exCard(x, i) {
   const e = exById(x.exId), t = x.target;
-  const head = `<div class="row between"><div><h3>${esc(e.name)}</h3><div class="muted">${esc(e.muscle)} · ${ROLE_LABEL[x.role] || ''} · ${prescription(t)}</div></div>
-    <span class="row"><button class="icon-btn" data-act="exinfo" data-i="${i}" aria-label="Technique et équivalents">ⓘ</button><button class="icon-btn" data-act="ex-menu" data-i="${i}" aria-label="Options" style="margin-left:6px">⋯</button></span></div>
-    ${x.last ? `<div class="last">${esc(x.last)}</div>` : ''}${x.sug?.msg ? `<div class="sug">→ ${esc(x.sug.msg)}</div>` : ''}${t.note ? `<div class="sug warn">${esc(t.note)}</div>` : ''}`;
+  const isSets = !!x.sets;
+  const allDone = isSets ? x.sets.length && x.sets.every(s => s.done) : x.cardio ? x.cardio.done : x.hiit ? x.hiit.done >= x.hiit.rounds : false;
+  const head = `<header class="exh">
+      <span class="exidx">${allDone ? ic('check') : i + 1}</span>
+      <div class="grow"><h3>${esc(e.name)}</h3><small>${esc(e.muscle)} · ${prescription(t)}</small></div>
+      <button class="icon-btn sm" data-act="exinfo" data-i="${i}" aria-label="Technique et équivalents">${ic('info')}</button>
+      <button class="icon-btn sm" data-act="ex-menu" data-i="${i}" aria-label="Options">${ic('dots')}</button>
+    </header>`;
+  // exercice terminé : carte repliée avec le résumé
+  if (allDone && !x.open) {
+    const sum = isSets ? x.sets.map(s => s.secs !== undefined ? `${s.secs}s` : `${+s.w ? num(s.w) + '×' : ''}${s.r}`).join(' · ') : x.cardio ? `${x.cardio.minutes} min${x.cardio.km ? ' · ' + x.cardio.km + ' km' : ''}` : `${x.hiit.done} rounds`;
+    return `<section class="card ex done-ex">${head}<button class="exsum" data-act="ex-open" data-i="${i}"><span>${esc(sum)}</span><small>Modifier</small></button></section>`;
+  }
+  const hint = `${x.sug?.msg ? `<div class="exhint">${ic('trend')}<span>${esc(x.sug.msg)}</span></div>` : ''}${t.note ? `<div class="exhint warn">${esc(t.note)}</div>` : ''}`;
   if (x.cardio) {
     const c = x.cardio;
-    return `<section class="card ex ${c.done ? 'all-done' : ''}">${head}
+    return `<section class="card ex">${head}${hint}
       <div class="grid4"><label class="mini">Minutes<input type="number" inputmode="decimal" data-i="${i}" data-c="minutes" value="${c.minutes}"></label>
       <label class="mini">Km<input type="number" inputmode="decimal" step="0.01" data-i="${i}" data-c="km" value="${c.km}"></label>
       <label class="mini">FC moy.<input type="number" inputmode="numeric" data-i="${i}" data-c="hr" value="${c.hr}"></label>
       <label class="mini">Kcal<input type="number" inputmode="numeric" data-i="${i}" data-c="kcal" value="${c.kcal}"></label></div>
-      <div class="row gap"><button class="btn ghost grow" data-act="cardio-timer" data-i="${i}">⏱ Chrono ${t.minutes || ''} min</button><button class="btn grow ${c.done ? 'ok' : ''}" data-act="cardio-done" data-i="${i}">${c.done ? '✓ Fait' : 'Valider'}</button></div></section>`;
+      <div class="exfoot"><button class="btn ghost sm grow" data-act="cardio-timer" data-i="${i}">${ic('timer')} ${t.minutes || ''} min</button><button class="btn sm grow" data-act="cardio-done" data-i="${i}">${ic('check')} Valider</button></div></section>`;
   }
   if (x.hiit) {
     const h = x.hiit;
-    return `<section class="card ex ${h.done >= h.rounds ? 'all-done' : ''}">${head}
+    return `<section class="card ex">${head}${hint}
       <div class="grid3"><label class="mini">Rounds<input type="number" data-i="${i}" data-h="rounds" value="${h.rounds}"></label>
       <label class="mini">Effort (s)<input type="number" data-i="${i}" data-h="work" value="${h.work}"></label>
       <label class="mini">Récup (s)<input type="number" data-i="${i}" data-h="restWork" value="${h.restWork}"></label></div>
-      <div class="row gap"><span class="chip">${h.done} / ${h.rounds} faits</span><button class="btn grow" data-act="hiit" data-i="${i}">▶ Lancer le minuteur</button></div></section>`;
+      <div class="exfoot"><span class="pill">${h.done} / ${h.rounds}</span><button class="btn sm grow" data-act="hiit" data-i="${i}">${ic('play')} Lancer le minuteur</button></div></section>`;
   }
+  const timed = x.sets.some(s => s.secs !== undefined);
   const unit = e.unit;
-  const rows = x.sets.map((s, j) => s.secs !== undefined
-    ? `<div class="set ${s.done ? 'done' : ''}"><span class="n">${j + 1}</span><label class="mini grow">Secondes<input type="number" inputmode="numeric" data-i="${i}" data-j="${j}" data-f="secs" value="${s.secs}"></label>
-        <button class="icon-btn" data-act="hold" data-i="${i}" data-j="${j}" aria-label="Chrono">⏱</button><button class="check" data-act="set" data-i="${i}" data-j="${j}" aria-label="Valider la série">✓</button></div>`
-    : `<div class="set ${s.done ? 'done' : ''}"><span class="n">${j + 1}</span>
-        <label class="mini grow">${unit === 'pdc' ? 'Lest kg' : 'kg'}<input type="number" inputmode="decimal" step="0.5" data-i="${i}" data-j="${j}" data-f="w" value="${s.w}" placeholder="${unit === 'pdc' ? '0' : '—'}"></label>
-        <label class="mini grow">Reps<input type="number" inputmode="numeric" data-i="${i}" data-j="${j}" data-f="r" value="${s.r}" placeholder="${t.repMin || ''}–${t.repMax || ''}"></label>${s.done && j > 0 && x.sets[j - 1].at && s.at ? `<small class="rr" title="Temps entre les 2 séries">${fmtTime((s.at - x.sets[j - 1].at) / 1000)}</small>` : ''}
-        <button class="check" data-act="set" data-i="${i}" data-j="${j}" aria-label="Valider la série">✓</button></div>`).join('');
-  const allDone = x.sets.length && x.sets.every(s => s.done);
-  return `<section class="card ex ${allDone ? 'all-done' : ''}">${head}<div class="sets">${rows}</div>
-    <div class="row gap"><button class="btn ghost sm grow" data-act="add-set" data-i="${i}">+ Série</button><button class="btn ghost sm grow" data-act="rest" data-i="${i}">⏱ Repos ${fmtTime(t.rest || 90)}</button></div></section>`;
+  const rows = x.sets.map((s, j) => {
+    const p = x.prev?.[j] || x.prev?.[x.prev.length - 1];
+    const rr = s.done && j > 0 && x.sets[j - 1].at && s.at ? `<i class="rr">${fmtTime((s.at - x.sets[j - 1].at) / 1000)}</i>` : '';
+    return timed
+      ? `<div class="srow ${s.done ? 'done' : ''}"><span class="sn">${j + 1}</span><span class="sprev">${prevTxt(p, true)}</span>
+          <input type="number" inputmode="numeric" data-i="${i}" data-j="${j}" data-f="secs" value="${s.secs}" aria-label="Secondes">
+          <button class="icon-btn sm" data-act="hold" data-i="${i}" data-j="${j}" aria-label="Chrono">${ic('timer')}</button>
+          <button class="check" data-act="set" data-i="${i}" data-j="${j}" aria-label="Valider la série ${j + 1}">${ic('check')}</button>${rr}</div>`
+      : `<div class="srow ${s.done ? 'done' : ''}"><span class="sn">${j + 1}</span><span class="sprev">${prevTxt(p, false)}</span>
+          <input type="number" inputmode="decimal" step="0.5" data-i="${i}" data-j="${j}" data-f="w" value="${s.w}" placeholder="${unit === 'pdc' ? '0' : '—'}" aria-label="Charge">
+          <input type="number" inputmode="numeric" data-i="${i}" data-j="${j}" data-f="r" value="${s.r}" placeholder="${t.repMax || t.repMin || ''}" aria-label="Répétitions">
+          <button class="check" data-act="set" data-i="${i}" data-j="${j}" aria-label="Valider la série ${j + 1}">${ic('check')}</button>${rr}</div>`;
+  }).join('');
+  const left = x.sets.filter(s => !s.done).length;
+  return `<section class="card ex">${head}${hint}
+    <div class="stable ${timed ? 'timed' : ''}"><div class="sth"><span>Série</span><span>Préc.</span>${timed ? '<span>Sec.</span><span></span>' : `<span>${unit === 'pdc' ? 'Lest' : 'kg'}</span><span>Reps</span>`}<span></span></div>${rows}</div>
+    <div class="exfoot">
+      <button class="btn ghost sm" data-act="add-set" data-i="${i}">${ic('plus')} Série</button>
+      <button class="btn ghost sm" data-act="rest" data-i="${i}">${ic('timer')} ${fmtTime(t.rest || 90)}</button>
+      <button class="btn sm grow" data-act="all" data-i="${i}">${ic('check')} Tout valider${left && left < x.sets.length ? ` (${left})` : ''}</button>
+    </div></section>`;
 }
 
 function updateProgress() {
   const a = S.active; if (!a) return;
-  let done = 0, total = 0;
+  let done = 0, total = 0, exDone = 0;
   for (const x of a.exercises) {
-    if (x.sets) { total += x.sets.length; done += x.sets.filter(s => s.done).length; }
-    if (x.cardio) { total++; if (x.cardio.done) done++; }
-    if (x.hiit) { total++; if (x.hiit.done >= x.hiit.rounds) done++; }
+    if (x.sets) { total += x.sets.length; done += x.sets.filter(s => s.done).length; if (x.sets.every(s => s.done)) exDone++; }
+    if (x.cardio) { total++; if (x.cardio.done) { done++; exDone++; } }
+    if (x.hiit) { total++; if (x.hiit.done >= x.hiit.rounds) { done++; exDone++; } }
   }
-  const el = $('#sprog'); if (el) el.textContent = `${done} / ${total} validés`;
+  const el = $('#sprog'); if (el) el.innerHTML = `<b>${exDone}/${a.exercises.length}</b> exercices · ${done}/${total} séries`;
+  const bar = $('#sprogi'); if (bar) bar.style.width = (total ? done / total * 100 : 0) + '%';
+}
+
+// exercice terminé : on replie et on amène le suivant à l'écran
+function nextExercise(i) {
+  const cards = $$('#view section.card.ex');
+  const nxt = S.active.exercises.findIndex((x, k) => k > i && !(x.sets ? x.sets.every(s => s.done) : x.cardio ? x.cardio.done : x.hiit && x.hiit.done >= x.hiit.rounds));
+  const target = cards[nxt];
+  if (target) setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+  else if (cards.length) setTimeout(() => $('[data-act=finish]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
 }
 
 export async function onSessionInput(el) {
@@ -451,14 +484,36 @@ export async function onSessionAction(act, el, rerender) {
     s.done = !s.done;
     if (s.done && s.secs === undefined && (s.r === '' || s.r == null)) s.r = x.target.repMax || x.target.repMin || 10;
     if (s.done) { s.at = Date.now(); if (S.settings.restAuto !== false) startRest(x.target.rest || 90, exById(x.exId).name); }
+    const finished = x.sets.every(z => z.done);
+    if (finished) x.open = false;
     await saveActive(); refreshCard(i); updateProgress();
+    if (finished && s.done) nextExercise(i);
   }
+  if (act === 'all') {
+    // valide toutes les séries restantes avec les valeurs affichées (ou proposées)
+    const now = Date.now();
+    let lastW = '';
+    x.sets.forEach((s, j) => {
+      if (s.secs === undefined) {
+        if (s.w === '' || s.w == null) s.w = lastW !== '' ? lastW : (x.prev?.[j]?.w ?? x.sug?.w ?? '');
+        lastW = s.w;
+        if (s.r === '' || s.r == null) s.r = x.target.repMax || x.target.repMin || x.prev?.[j]?.r || 10;
+      }
+      if (!s.done) { s.done = true; s.at = now; }
+    });
+    x.open = false;
+    await saveActive(); refreshCard(i); updateProgress();
+    toast(`${exById(x.exId).name} : ${x.sets.length} séries validées ✓`);
+    if (S.settings.restAuto !== false && i < a.exercises.length - 1) startRest(x.target.rest || 90, 'Prochain exercice');
+    nextExercise(i);
+  }
+  if (act === 'ex-open') { x.open = true; refreshCard(i); }
   if (act === 'add-set') { const l = x.sets[x.sets.length - 1] || {}; x.sets.push(l.secs !== undefined ? { secs: l.secs, done: false } : { w: l.w ?? '', r: l.r ?? '', done: false }); await saveActive(); refreshCard(i); updateProgress(); }
   if (act === 'chrono') return chronoSheet();
   if (act === 'rest') startRest(x.target.rest || 90, exById(x.exId).name);
   if (act === 'hold') { const s = x.sets[+el.dataset.j]; intervalTimer({ rounds: 1, work: +s.secs || 30, restWork: 0, title: exById(x.exId).name, onRound: async () => { s.done = true; s.at = Date.now(); await saveActive(); refreshCard(i); updateProgress(); startRest(x.target.rest || 45, exById(x.exId).name); } }); }
   if (act === 'hiit') intervalTimer({ rounds: +x.hiit.rounds, work: +x.hiit.work, restWork: +x.hiit.restWork, title: exById(x.exId).name, start: x.hiit.done, onRound: async (n) => { x.hiit.done = n; await saveActive(); refreshCard(i); updateProgress(); } });
-  if (act === 'cardio-done') { x.cardio.done = !x.cardio.done; if (x.cardio.done && !x.cardio.minutes) x.cardio.minutes = x.target.minutes; await saveActive(); refreshCard(i); updateProgress(); }
+  if (act === 'cardio-done') { x.cardio.done = !x.cardio.done; if (x.cardio.done && !x.cardio.minutes) x.cardio.minutes = x.target.minutes; x.open = false; await saveActive(); refreshCard(i); updateProgress(); if (x.cardio.done) nextExercise(i); }
   if (act === 'cardio-timer') intervalTimer({ rounds: 1, work: (x.target.minutes || 30) * 60, restWork: 0, title: exById(x.exId).name + ' — zone ' + (x.target.zone || 2), onRound: async () => { x.cardio.minutes = x.target.minutes; x.cardio.done = true; await saveActive(); refreshCard(i); updateProgress(); } });
   if (act === 'add-ex') pickExercise(async ex => { const it = makeItem(ex, defaultRole(ex)); a.exercises.push(buildEx(it, await allSessions())); await saveActive(); rerender(); });
   if (act === 'ex-menu') exMenu(i, rerender);
@@ -528,7 +583,7 @@ async function finishSession() {
     if (best > prev && prev > 0) prs.push({ name: exById(x.exId).name, val: best, prev });
   }
   const hrStats = hr.stats(a.start);
-  const draft = { id: a.id, date: new Date(a.start).toISOString(), name: a.name, dayId: a.dayId, dayIds: a.dayIds || [], week: a.week, minutes, volume: Math.round(volume), exercises: a.exercises.map(({ last, sug, ...rest }) => rest), note: a.note, avgHr: hrStats?.avg, maxHr: hrStats?.max };
+  const draft = { id: a.id, date: new Date(a.start).toISOString(), name: a.name, dayId: a.dayId, dayIds: a.dayIds || [], week: a.week, minutes, volume: Math.round(volume), exercises: a.exercises.map(({ last, sug, prev, open, ...rest }) => rest), note: a.note, avgHr: hrStats?.avg, maxHr: hrStats?.max };
   draft.kcal = sessionKcal(draft, S.profile?.weight);
   // enregistrée tout de suite : fermer l'écran « Bravo » ne fait plus rien perdre
   await sessions.put(draft); invalidateSessions();

@@ -1,6 +1,6 @@
 // FORGE — nutrition : journal, objectifs (perte / sèche / prise), photo de repas, Open Food Facts, scanner,
 // menu de la semaine, recettes Cookidoo / Thermomix, calculateur.
-import { S, esc, $, $$, toast, sheet, confirmBox, today, num, defTime, nowTime, mealTimeFields, bindMealTime, targets, bmr, ACTIVITY, fmtDate, dayKey, GOALS, goalOf, adaptiveAdvice, contextText } from './ui.js';
+import { S, esc, ic, $, $$, toast, sheet, confirmBox, today, num, defTime, nowTime, mealTimeFields, bindMealTime, targets, bmr, ACTIVITY, fmtDate, dayKey, GOALS, goalOf, adaptiveAdvice, contextText } from './ui.js';
 import { food, recipes, body, kv, uid } from './db.js';
 import { BASE_FOODS, MEALS } from './data.js';
 import { allSessions } from './train.js';
@@ -49,10 +49,10 @@ async function simpleNutrition(view) {
     <p class="small muted center">${g.desc}${t.dayType ? ` ${t.dayType === 'entrainement' ? 'Jour d’entraînement : un peu plus de glucides.' : 'Jour de repos : un peu moins de glucides.'}` : ''}</p>
   </section>
   <div class="bigactions">
-    <button class="bigact" data-act="qphoto"><span class="bi">📷</span><b>Photo</b><small>assiette ou étiquette</small></button>
-    <button class="bigact" data-act="qkcal"><span class="bi">✍️</span><b>Saisir</b><small>les calories</small></button>
+    <button class="bigact" data-act="qphoto">${ic('camera', 'bi')}<b>Photo</b><small>assiette ou étiquette</small></button>
+    <button class="bigact" data-act="qkcal">${ic('pen', 'bi')}<b>Saisir</b><small>les calories</small></button>
   </div>
-  <div class="row gap"><button class="btn ghost grow" data-act="ecart">🍻 Écart / soirée</button><button class="btn ghost grow" data-act="fadd" data-meal="${guessMeal()}">🔎 Chercher un aliment</button></div>
+  <div class="row gap"><button class="btn ghost grow" data-act="ecart">${ic('glass')} Écart / soirée</button><button class="btn ghost grow" data-act="fadd" data-meal="${guessMeal()}">${ic('search')} Chercher</button></div>
   ${adv?.ready && adv.adjust ? `<section class="card adapt"><b>📉 Ajustement conseillé : ${adv.adjust > 0 ? '+' : ''}${adv.adjust} kcal/jour</b><p class="small">Ton poids évolue de ${adv.slope > 0 ? '+' : ''}${num(adv.slope, 2)} kg/sem pour ${adv.expected > 0 ? '+' : ''}${num(adv.expected, 2)} kg/sem visés.</p><button class="btn sm" data-act="adapt" data-v="${adv.adjust}">Appliquer</button></section>` : ''}
   ${t.comp ? `<p class="small center">↘︎ Rattrapage d’un écart : −${t.comp} kcal aujourd’hui · <a href="#" data-act="comp-cancel">annuler</a></p>` : ''}
   <section class="card daylist">
@@ -60,7 +60,7 @@ async function simpleNutrition(view) {
     ${entries.length ? entries.map(e => `<button class="fitem" data-act="fedit" data-id="${e.id}"><div><b>${esc(e.name)}</b><small>${e.time ? `<span class="ftime">${e.time}</span> · ` : ''}${e.grams ? Math.round(e.grams) + ' g · ' : ''}P ${num(e.p, 0)} g</small></div><span>${e.pending ? '⏳' : Math.round(e.kcal)}</span></button>`).join('')
       : '<p class="muted small center">Rien pour l’instant. Une photo ou un chiffre suffit 👆</p>'}
   </section>
-  <section class="card water slim"><div class="row between"><b>💧 ${(water * 0.25).toLocaleString('fr-FR')} L</b><div class="row gap"><button class="btn ghost sm" data-act="water" data-d="-1">−</button><button class="btn sm" data-act="water" data-d="1">+ 25 cl</button></div></div></section>
+  <section class="card water slim"><div class="row between"><b>${ic('drop')} ${(water * 0.25).toLocaleString('fr-FR')} L</b><div class="row gap"><button class="btn ghost sm" data-act="water" data-d="-1">−</button><button class="btn sm" data-act="water" data-d="1">+ 25 cl</button></div></div></section>
   <button class="linkbtn" data-act="nmode" data-m="detail">Mode détaillé : code-barres, menu de la semaine, recettes Cookidoo ›</button>`;
 }
 

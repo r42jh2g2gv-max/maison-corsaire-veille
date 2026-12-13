@@ -1,5 +1,5 @@
 // FORGE — point d'entrée : navigation, accueil, profil & réglages.
-import { S, loadState, esc, $, $$, toast, sheet, confirmBox, targets, today, num, fmtDate, ACTIVITY, unlockAudio, exById, GOALS, WEEKDAYS, defaultTrainingDays } from './ui.js';
+import { S, loadState, esc, ic, $, $$, toast, sheet, confirmBox, targets, today, num, fmtDate, ACTIVITY, unlockAudio, exById, GOALS, WEEKDAYS, defaultTrainingDays } from './ui.js';
 import { healthCard, importFromClipboard, saveHealth, runShortcut, exportDayText, SHORTCUT_GUIDE_V2, SHORTCUT_TEMPLATE, SC_IN, SC_OUT } from './health.js';
 import { kv, body, food, sessions, exportAll, importAll, wipe } from './db.js';
 import { generateProgram, weekInfo, applyBlock, dayForDate, dayMinutes, WEEKDAY_LONG, fitProgramToTime } from './data.js';
@@ -122,7 +122,7 @@ async function renderHome(view) {
   view.innerHTML = `
   <section class="greet"><div class="eyebrow">${fmtDate(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
     <h1>${h < 12 ? 'Bonjour' : h < 18 ? 'Salut' : 'Bonsoir'} ${esc(p.name || '')}</h1></section>
-  ${S.active ? `<a class="card resume" href="#/seance"><b>▶ Reprendre ta séance</b><span>${esc(S.active.name)}</span></a>` : ''}
+  ${S.active ? `<a class="card resume" href="#/seance"><b>${ic('play')} Reprendre ta séance</b><span>${esc(S.active.name)}</span></a>` : ''}
   ${safariWarning()}
   ${await backupCard()}
   ${await missedCard()}
@@ -136,20 +136,20 @@ async function renderHome(view) {
         ${hh ? `<div><span>Montre</span><b>${hh.steps != null ? hh.steps.toLocaleString('fr-FR') + ' <small>pas</small>' : ''} ${hh.active ? hh.active + ' <small>kcal</small>' : ''}</b></div>` : ''}
       </div>
     </div>
-    <div class="row gap"><button class="btn grow" data-act="qphoto">📷 Photo repas</button><button class="btn ghost grow" data-act="qkcal">✍️ Saisir kcal</button></div>
+    <div class="row gap"><button class="btn grow" data-act="qphoto">${ic('camera')} Photo repas</button><button class="btn ghost grow" data-act="qkcal">${ic('pen')} Saisir kcal</button></div>
   </section>
   ${next ? `<section class="card next">
     <div class="eyebrow">${nextLabel}${info.phase && !info.off ? ' · ' + info.phase : ''}</div>
     <div class="row between"><h2>${esc(next.name.replace(/^[A-Za-zéû]+ · /, ''))}${doneToday && todayDay ? ' ✓' : ''}</h2></div>
-    <div class="nmeta"><span>⏱ ${dayMinutes(next, S.program.periodize !== false)} min</span><span>🏋️ ${next.items.length} exercices</span></div>
+    <div class="nmeta"><span>${ic('timer')} ${dayMinutes(next, S.program.periodize !== false)} min</span><span>${ic('dumbbell')} ${next.items.length} exercices</span></div>
     <div class="exchips">${next.items.slice(0, 5).map(it => `<span>${esc(exById(it.exId).name)}</span>`).join('')}${next.items.length > 5 ? `<span>+${next.items.length - 5}</span>` : ''}</div>
     <button class="btn block big" data-act="start" data-id="${next.id}">${doneToday && todayDay ? 'Refaire une séance' : 'Démarrer'}</button>
   </section>` : `<a class="card" href="#/entrainement"><b>Choisis ton programme ›</b></a>`}
   <section class="card week"><div class="row between"><h3>Ma semaine</h3><span class="muted small">${thisWeek.length}/${S.program?.days.length || p.days} séances</span></div><div class="wstrip">${days7}</div></section>
   <div class="tiles">
     <a class="tile" href="#/progres"><b>${lastB ? num(lastB.weight) : num(p.weight)} kg</b><small>${delta != null && Math.abs(delta) >= 0.1 ? (delta < 0 ? '↘ ' : '↗ ') + num(Math.abs(delta)) + ' kg' : 'poids'}</small></a>
-    <a class="tile" href="#/coach"><b>🤖</b><small>Coach</small></a>
-    <button class="tile" data-act="hsync"><b>⌚</b><small>Synchro</small></button>
+    <a class="tile" href="#/coach">${ic('spark')}<small>Coach</small></a>
+    <button class="tile" data-act="hsync">${ic('watch')}<small>Montre</small></button>
   </div>
   ${[0, 1].includes(new Date().getDay()) ? `<a class="card review-cta" href="#/progres" data-review="1"><b>📊 Ton bilan de la semaine</b><span>›</span></a>` : ''}
   ${tip(info, thisWeek.length, prot, t)}`;
@@ -160,14 +160,14 @@ function fabSheet() {
   const todayDay = dayForDate(S.program);
   const w = sheet(`<h3>Ajouter</h3>
     <div class="fabgrid">
-      <button data-f="photo"><span>📷</span>Photo repas</button>
-      <button data-f="kcal"><span>✍️</span>Saisir kcal</button>
-      <button data-f="ecart"><span>🍻</span>Écart</button>
-      <button data-f="seance"><span>▶</span>${S.active ? 'Reprendre séance' : todayDay ? 'Séance du jour' : 'Séance'}</button>
-      <button data-f="poids"><span>⚖️</span>Mon poids</button>
-      <button data-f="chrono"><span>⏱</span>Chrono</button>
-      <button data-f="eau"><span>💧</span>+ 25 cl d’eau</button>
-      <button data-f="scan"><span>🧍</span>Scan corps</button>
+      <button data-f="photo">${ic('camera')}Photo repas</button>
+      <button data-f="kcal">${ic('pen')}Saisir kcal</button>
+      <button data-f="ecart">${ic('glass')}Écart</button>
+      <button data-f="seance">${ic('play')}${S.active ? 'Reprendre séance' : todayDay ? 'Séance du jour' : 'Séance'}</button>
+      <button data-f="poids">${ic('scale')}Mon poids</button>
+      <button data-f="chrono">${ic('timer')}Chrono</button>
+      <button data-f="eau">${ic('drop')}+ 25 cl d’eau</button>
+      <button data-f="scan">${ic('body')}Scan corps</button>
     </div>`);
   w.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-f]'); if (!b) return;
@@ -433,7 +433,7 @@ function safariWarning() {
 }
 
 // ————— Rechargement forcé (garde les données) —————
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v18';
 export async function hardReload() {
   if (!navigator.onLine) return toast('Il faut du réseau pour télécharger la nouvelle version');
   toast('Mise à jour de FORGE…');

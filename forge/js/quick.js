@@ -1,5 +1,5 @@
 // FORGE — repas en mode simple : saisie rapide de kcal, photo d'assiette ou d'étiquette nutritionnelle.
-import { S, esc, $, $$, toast, sheet, today, num, contextText, defTime, mealFromTime, nowTime } from './ui.js';
+import { S, esc, ic, $, $$, toast, sheet, today, num, contextText, defTime, mealFromTime, nowTime } from './ui.js';
 import { food, uid } from './db.js';
 import { structured, FOOD_SCHEMA, FORMAT_HINT, extractJSON, fileToBase64 } from './claude.js';
 import { foodReview, photoSheet } from './nutrition.js';
@@ -40,8 +40,8 @@ export function photoChoiceSheet(date = today(), rerender) {
   const hasKey = !!S.settings.apiKey;
   const w = sheet(`<h3>📷 Calories par photo</h3>
     <div class="choice2">
-      <button class="choice" data-c="plate"><span class="ci">🍽</span><b>Mon assiette</b><small>${hasKey ? 'Claude estime chaque aliment' : 'Analyse par ton app Claude'}</small></button>
-      <button class="choice" data-c="label"><span class="ci">🏷</span><b>Étiquette</b><small>Lit le tableau nutritionnel du paquet</small></button>
+      <button class="choice" data-c="plate">${ic('plate', 'ci')}<b>Mon assiette</b><small>${hasKey ? 'Claude estime chaque aliment' : 'Analyse par ton app Claude'}</small></button>
+      <button class="choice" data-c="label">${ic('tag', 'ci')}<b>Étiquette</b><small>Lit le tableau nutritionnel du paquet</small></button>
     </div>`, { onClose: rerender });
   w.addEventListener('click', (e) => {
     const b = e.target.closest('[data-c]'); if (!b) return;
